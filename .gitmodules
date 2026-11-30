@@ -1,7 +1,7 @@
 [submodule "SimCCL"]
 	path = SimCCL
-	url = https://github.com/aliyun/SimCCL
-	branch = master
+	url = https://github.com/zy-potato/SimCCL-e2e.git
+	branch = e2e-main
 [submodule "aicb"]
 	path = aicb
 	url = https://github.com/aliyun/aicb
