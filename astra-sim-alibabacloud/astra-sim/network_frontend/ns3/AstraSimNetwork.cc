@@ -14,6 +14,8 @@
 */
 
 #include "astra-sim/system/AstraNetworkAPI.hh"
+#include <fstream>
+#include <sstream>
 #include "astra-sim/system/Sys.hh"
 #include "astra-sim/system/RecvPacketEventHadndlerData.hh"
 #include "astra-sim/system/Common.hh"
@@ -248,6 +250,18 @@ static int user_param_prase(int argc,char * argv[],struct user_param* user_param
   return 0 ;
 }
 
+// FIX-021: all_gpus from the workload's first line; 0 if absent.
+int workload_all_gpus(const std::string &path) {
+  std::ifstream f(path);
+  std::string line, token;
+  std::getline(f, line);
+  std::istringstream iss(line);
+  while (iss >> token)
+    if (token == "all_gpus:" && iss >> token)
+      return std::stoi(token);
+  return 0;
+}
+
 int main(int argc, char *argv[]) {
   struct user_param user_param;
   MockNcclLog::set_log_name("SimAI.log");
@@ -273,6 +287,22 @@ int main(int argc, char *argv[]) {
     NVswitchs.push_back(i);
   } 
 
+  // FIX-021: a job smaller than the topology runs on its first all_gpus GPUs (whole servers) and their NVSwitches;
+  // the other GPUs only carry FLOW_FILE traffic. A job of the topology's size is set up exactly as before.
+  int job_gpus = workload_all_gpus(user_param.workload);
+  if (job_gpus <= 0 || job_gpus == gpu_num) {
+    job_gpus = gpu_num;
+  } else if (job_gpus > gpu_num || job_gpus % gpus_per_server != 0) {
+    std::cerr << "workload all_gpus " << job_gpus << " must be a multiple of " << gpus_per_server
+              << " GPUs per server and at most the topology's " << gpu_num << std::endl;
+    return 1;
+  } else {
+    std::cout << "job runs on GPUs 0-" << job_gpus - 1 << " of " << gpu_num << std::endl;
+  }
+  bool whole = job_gpus == gpu_num;
+  int job_servers = job_gpus / gpus_per_server;
+  auto in_job = [&](int j) { return whole || j < job_gpus || (j >= gpu_num && j < gpu_num + job_servers); };
+
   LogComponentEnable("OnOffApplication", LOG_LEVEL_INFO);
   LogComponentEnable("PacketSink", LOG_LEVEL_INFO);
   LogComponentEnable("GENERIC_SIMULATION", LOG_LEVEL_INFO);
@@ -281,6 +311,8 @@ int main(int argc, char *argv[]) {
   std::vector<AstraSim::Sys *> systems(nodes_num, nullptr);
 
   for (int j = 0; j < nodes_num; j++) {
+    if (!in_job(j))
+      continue;
     networks[j] =
         new ASTRASimNetwork(j ,0);
     systems[j ] = new AstraSim::Sys(
@@ -289,7 +321,7 @@ int main(int argc, char *argv[]) {
         j,                        
         0,               
         1,                        
-        {nodes_num},        
+        {whole ? nodes_num : job_gpus + job_servers},
         {1},          
         "", 
         user_param.workload, 
@@ -303,15 +335,20 @@ int main(int argc, char *argv[]) {
         true,               
         false,               
         gpu_type,
-        {gpu_num},
+        {job_gpus},
         NVswitchs,
         gpus_per_server
     );
     systems[j ]->nvswitch_id = node2nvswitch[j];
-    systems[j ]->num_gpus = nodes_num - nvswitch_num;
+    systems[j ]->num_gpus = job_gpus;
+    // FIX-022: run each rank's collectives in the order they were issued, as NCCL does on a communicator. The
+    // default LIFO let a newly issued collective overtake a queued one depending on local timing, so ranks of one
+    // group could pick different collectives and wait on each other forever once ECMP spread their flows.
+    systems[j ]->scheduling_policy = AstraSim::SchedulingPolicy::FIFO;
   }
   for (int i = 0; i < nodes_num; i++) {
-    systems[i]->workload->fire();
+    if (in_job(i))
+      systems[i]->workload->fire();
   }
   std::cout << "simulator run " << std::endl;
 

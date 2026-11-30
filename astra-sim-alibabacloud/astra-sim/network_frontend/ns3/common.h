@@ -810,6 +810,18 @@ void SetConfig() {
   }
 }
 
+// FIX-023: PFC headroom of a port. HPCC's rule, 3 x rate x link delay, ignores the packet size. After a pause is
+// triggered, up to 2 x rate x delay plus about two maximum-size packets still arrive (the pause may wait behind a
+// packet on the reverse link, the sender finishes the packet it is sending); on 25 ns NVLink with 4 KB packets the
+// rule gave 27 KB and NVSwitch ports dropped packets under incast. Four packets cover that with margin. On the
+// network ports of all S1 topologies (1 us links) the first term is larger, so their headroom does not change.
+uint32_t pfc_headroom(uint64_t rate_bps, uint64_t delay_ns) {
+  uint64_t packet = packet_payload_size + CustomHeader::GetStaticWholeHeaderSize();
+  uint64_t hpcc = rate_bps * delay_ns / 8 / 1000000000 * 3;
+  uint64_t inflight = rate_bps * delay_ns / 8 / 1000000000 * 2 + 4 * packet;
+  return (uint32_t)std::max(hpcc, inflight);
+}
+
 void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_finish)(FILE *, Ptr<RdmaQueuePair>)) {
 
   topof.open(topology_file.c_str());
@@ -1022,7 +1034,7 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
         uint64_t delay = DynamicCast<QbbChannel>(dev->GetChannel())
                              ->GetDelay()
                              .GetTimeStep();
-        uint32_t headroom = rate * delay / 8 / 1000000000 * 3;
+        uint32_t headroom = pfc_headroom(rate, delay);
         sw->m_mmu->ConfigHdrm(j, headroom);
         sw->m_mmu->pfc_a_shift[j] = shift;
         while (rate > nic_rate && sw->m_mmu->pfc_a_shift[j] > 0) {
@@ -1056,7 +1068,7 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
         uint64_t delay = DynamicCast<QbbChannel>(dev->GetChannel())
                              ->GetDelay()
                              .GetTimeStep();
-        uint32_t headroom = rate * delay / 8 / 1000000000 * 3;
+        uint32_t headroom = pfc_headroom(rate, delay);
         sw->m_mmu->ConfigHdrm(j, headroom);
         sw->m_mmu->pfc_a_shift[j] = shift;
         while (rate > nvlink_rate && sw->m_mmu->pfc_a_shift[j] > 0) {
