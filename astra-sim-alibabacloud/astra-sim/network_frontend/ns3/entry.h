@@ -77,8 +77,14 @@ map<std::pair<int,std::pair<int,int>>,uint64_t>sent_chunksize;
 
 // FIX-014: flows from FLOW_FILE run beside the workload and bypass astra-sim; the run ends when
 // the workload and every injected flow are done. The key set is fixed before the simulation starts.
-std::set<std::tuple<uint32_t, uint32_t, uint32_t>> injected_keys;  // (sport, src, dst)
+std::map<std::tuple<uint32_t, uint32_t, uint32_t>, uint32_t> injected_keys;  // (sport, src, dst) -> flow index
 std::atomic<uint32_t> injected_left{0};
+// FIX-020: dependencies between injected flows. dag_pending / dag_ready of a flow are only touched on the LP of
+// that flow's source (completions arrive there through ScheduleWithContext), so no lock is needed.
+std::vector<std::vector<uint32_t>> dag_children;
+std::vector<uint32_t> dag_pending;
+std::vector<uint64_t> dag_ready_ns;
+std::vector<uint16_t> injected_ports;
 std::atomic<bool> workload_done{false};
 std::atomic<bool> finishing{false};
 
@@ -103,8 +109,60 @@ void finish_simulation() {
   exit(0);
 }
 
+void dag_noop() {}
+void dag_dep_done(uint32_t i, uint64_t done_ns);
+
+bool is_barrier(const InjectedFlow &f) { return injected_dag && f.size == 0 && f.src == f.dst; }
+
+// A barrier completes: its dependents hear about it on their own LPs, as after a flow's completion.
+void dag_barrier_fire(uint32_t i) {
+  for (uint32_t c : dag_children[i])
+    Simulator::ScheduleWithContext(injected_flows[c].src, Time(0), &dag_dep_done, c,
+                                   (uint64_t)Simulator::Now().GetNanoSeconds());
+}
+
+void dag_start(uint32_t i) {
+  const InjectedFlow &f = injected_flows[i];
+  Ptr<RdmaDriver> rdma = n.Get(f.src)->GetObject<RdmaDriver>();
+  rdma->DisableNVLS();  // as RdmaClient::StartApplication does for a flow without NVLS
+  rdma->AddQueuePair(f.src, f.dst, 0, f.size, f.pg, serverAddress[f.src], serverAddress[f.dst], injected_ports[i],
+                     f.dport, has_win ? (global_t == 1 ? maxBdp : pairBdp[n.Get(f.src)][n.Get(f.dst)]) : 0,
+                     global_t == 1 ? maxRtt : pairRtt[f.src][f.dst], MakeCallback(&dag_noop), MakeCallback(&dag_noop));
+}
+
+// Runs on the LP of flow i's source: one of its dependencies completed at done_ns.
+void dag_dep_done(uint32_t i, uint64_t done_ns) {
+  dag_ready_ns[i] = std::max(dag_ready_ns[i], done_ns);
+  if (--dag_pending[i] > 0)
+    return;
+  const InjectedFlow &f = injected_flows[i];
+  uint64_t start = std::max((uint64_t)llround(f.start_s * 1e9), dag_ready_ns[i] + f.delay_ns);
+  Simulator::Schedule(NanoSeconds(start - Simulator::Now().GetNanoSeconds()), is_barrier(f) ? &dag_barrier_fire : &dag_start, i);
+}
+
 void start_injected_flows() {
-  for (const InjectedFlow &f : injected_flows) {
+  dag_children.assign(injected_flows.size(), {});
+  dag_pending.assign(injected_flows.size(), 0);
+  dag_ready_ns.assign(injected_flows.size(), 0);
+  injected_ports.assign(injected_flows.size(), 0);
+  uint32_t barriers = 0;
+  for (uint32_t i = 0; i < injected_flows.size(); i++) {
+    const InjectedFlow &f = injected_flows[i];
+    if (is_barrier(f)) {
+      if (f.src >= node_num || n.Get(f.src)->GetNodeType() != 0 || f.start_s < 0) {
+        std::cerr << "invalid barrier in " << flow_file << ": line " << i << std::endl;
+        exit(-1);
+      }
+      barriers++;
+      if (f.deps.empty()) {
+        Simulator::ScheduleWithContext(f.src, NanoSeconds(llround(f.start_s * 1e9)), &dag_barrier_fire, i);
+        continue;
+      }
+      dag_pending[i] = f.deps.size();
+      for (uint32_t d : f.deps)
+        dag_children[d].push_back(i);
+      continue;
+    }
     if (f.src >= node_num || f.dst >= node_num || n.Get(f.src)->GetNodeType() != 0 ||
         n.Get(f.dst)->GetNodeType() != 0 || f.src == f.dst || f.size == 0 || f.pg > 7 || f.start_s < 0) {
       std::cerr << "invalid flow in " << flow_file << ": " << f.src << " " << f.dst << " " << f.pg << " "
@@ -112,7 +170,14 @@ void start_injected_flows() {
       exit(-1);
     }
     uint16_t port = portNumber[f.src][f.dst]++;
-    injected_keys.insert(std::make_tuple((uint32_t)port, f.src, f.dst));
+    injected_keys[std::make_tuple((uint32_t)port, f.src, f.dst)] = i;
+    injected_ports[i] = port;
+    if (!f.deps.empty()) {
+      dag_pending[i] = f.deps.size();
+      for (uint32_t d : f.deps)
+        dag_children[d].push_back(i);
+      continue;
+    }
     RdmaClientHelper clientHelper(
         f.pg, serverAddress[f.src], serverAddress[f.dst], port, f.dport, f.size,
         has_win ? (global_t == 1 ? maxBdp : pairBdp[n.Get(f.src)][n.Get(f.dst)]) : 0,
@@ -120,13 +185,13 @@ void start_injected_flows() {
     ApplicationContainer appCon = clientHelper.Install(n.Get(f.src));
     appCon.Start(Seconds(f.start_s));
   }
-  if (injected_keys.size() != injected_flows.size()) {
+  if (injected_keys.size() != injected_flows.size() - barriers) {
     std::cerr << "FLOW_FILE has more than 65536 flows between one pair" << std::endl;
     exit(-1);
   }
-  injected_left = injected_flows.size();
+  injected_left = injected_flows.size() - barriers;
   if (!injected_flows.empty())
-    std::cout << "injected flows: " << injected_flows.size() << std::endl;
+    std::cout << "injected flows: " << injected_flows.size() - barriers << ", barriers: " << barriers << std::endl;
 }
 
 bool is_sending_finished(int src,int dst,AstraSim::ncclFlowTag flowTag){
@@ -170,6 +235,16 @@ void SendFlow(int src, int dst, uint64_t maxPacketCount,
   uint64_t real_PacketCount = min(PacketCount,leftPacketCount);
   leftPacketCount-=real_PacketCount;
   uint32_t port = portNumber[src][dst]++; 
+  // FIX-020: after the 16-bit counter wraps, skip the ports of injected flows between the same pair; reusing one
+  // made the collective flow look injected and the workload never heard that it finished.
+  for (uint32_t tries = 0; !injected_keys.empty() &&
+       injected_keys.count(std::make_tuple((uint32_t)(uint16_t)port, (uint32_t)src, (uint32_t)dst)); tries++) {
+    if (tries == 65536) {
+      std::cerr << "no free sport between " << src << " and " << dst << ": FLOW_FILE uses all 65536" << std::endl;
+      exit(-1);
+    }
+    port = portNumber[src][dst]++;
+  }
     {
       #ifdef NS3_MTP
       MtpInterface::explicitCriticalSection cs;
@@ -436,6 +511,10 @@ void qp_finish(FILE *fout, Ptr<RdmaQueuePair> q) {
   if (is_injected(q, sid, did)) {
     Simulator::ScheduleWithContext(did, Time(0), &receiver_qp_finish, sid, did, q->m_pg, q->sport,
                                    (uint64_t)0, AstraSim::ncclFlowTag());
+    uint32_t i = injected_keys.at(std::make_tuple((uint32_t)q->sport, sid, did));
+    for (uint32_t c : dag_children[i])
+      Simulator::ScheduleWithContext(injected_flows[c].src, Time(0), &dag_dep_done, c,
+                                     (uint64_t)Simulator::Now().GetNanoSeconds());
     if (--injected_left == 0 && workload_done)
       finish_simulation();
     return;

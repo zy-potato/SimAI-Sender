@@ -165,12 +165,19 @@ struct FlowInput {
 FlowInput flow_input = {0};
 uint32_t flow_num;
 // FIX-014: point-to-point flows from FLOW_FILE, one per line: src dst pg dport size_bytes start_s
+// FIX-020: a file that starts with "DAG <n>" has lines id src dst pg dport size_bytes start_s ndeps dep... delay_ns,
+// id = line index. A flow with dependencies starts at max(start_s, last dependency's completion + delay_ns).
+// A line with size 0 and src == dst is a barrier on that GPU: it sends nothing and completes when it would start,
+// so that a computation can wait for many flows and release many flows with one dependency each.
 struct InjectedFlow {
   uint32_t src, dst, pg, dport;
   uint64_t size;
   double start_s;
+  std::vector<uint32_t> deps;
+  uint64_t delay_ns = 0;
 };
 std::vector<InjectedFlow> injected_flows;
+bool injected_dag = false;
 Ipv4Address node_id_to_ip(uint32_t id) {
   return Ipv4Address(0x0b000001 + ((id / 256) * 0x00010000) +
                      ((id % 256) * 0x00000100));
@@ -812,10 +819,40 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
 
   topof >> node_num >> gpus_per_server >> nvswitch_num >> switch_num >>
       link_num >> gpu_type_str;
-  flowf >> flow_num;
+  std::string first;
+  bool dag = false;
+  flow_num = 0;
+  if (flowf >> first) {
+    dag = first == "DAG";
+    injected_dag = dag;
+    if (dag)
+      flowf >> flow_num;
+    else
+      flow_num = std::stoul(first);
+  }
   for (uint32_t i = 0; i < flow_num; i++) {
     InjectedFlow f;
+    uint32_t id = i, ndeps = 0;
+    if (dag)
+      flowf >> id;
     flowf >> f.src >> f.dst >> f.pg >> f.dport >> f.size >> f.start_s;
+    if (dag) {
+      flowf >> ndeps;
+      for (uint32_t k = 0; k < ndeps && flowf; k++) {
+        uint32_t d;
+        flowf >> d;
+        if (d >= i) {
+          std::cerr << "FLOW_FILE flow " << i << " depends on " << d << ", which is not an earlier flow" << std::endl;
+          exit(-1);
+        }
+        f.deps.push_back(d);
+      }
+      flowf >> f.delay_ns;
+    }
+    if (flowf && id != i) {
+      std::cerr << "FLOW_FILE line " << i << " has id " << id << "; ids must be the line index" << std::endl;
+      exit(-1);
+    }
     injected_flows.push_back(f);
   }
   if (flow_num > 0 && !flowf) {
