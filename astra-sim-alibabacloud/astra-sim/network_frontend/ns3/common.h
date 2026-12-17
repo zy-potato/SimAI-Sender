@@ -95,6 +95,14 @@ uint32_t coll_pg = 3;
 uint32_t nic_token_bucket = 1;
 // Pronoia (CC_MODE 12) stage 3: PRONOIA_FAIR selects a fair-convergence candidate; 0 (default) is the law as designed
 uint32_t pronoia_fair = 0;
+// Pronoia diagnosis: PRONOIA_TRACE 1 writes one line per control batch to pronoia_trace.txt (no effect on the run)
+uint32_t pronoia_trace = 0;
+// Pronoia stage 4: PRONOIA_PAIR_RTT 1 gives Pronoia QPs the base RTT of their host pair. The platform forces GLOBAL_T 1
+// (ReadConf below, upstream SimAI), so every QP's base RTT is otherwise the network's largest (maxRtt), whatever the
+// config says; 0 (default) keeps that
+uint32_t pronoia_pair_rtt = 0;
+// Pronoia stage 4: PRONOIA_WIRE 1 counts the whole 56-byte data-packet header in the measured rate (0: 44 B, the first patch)
+uint32_t pronoia_wire = 0;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -808,6 +816,12 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> nic_token_bucket;
       } else if (key.compare("PRONOIA_FAIR") == 0) {
         conf >> pronoia_fair;
+      } else if (key.compare("PRONOIA_TRACE") == 0) {
+        conf >> pronoia_trace;
+      } else if (key.compare("PRONOIA_PAIR_RTT") == 0) {
+        conf >> pronoia_pair_rtt;
+      } else if (key.compare("PRONOIA_WIRE") == 0) {
+        conf >> pronoia_wire;
       } else if (key.compare("FW_SCHED") == 0) {
         conf >> fw_sched;
       } else if (key.compare("FW_CHUNK_BYTES") == 0) {
@@ -855,12 +869,32 @@ void SetConfig() {
   BEgressQueue::s_strictPriority = priority_sched;
   if (priority_sched || coll_pg != 3)
     std::cout << "priorities: " << (priority_sched ? "strict" : "round robin") << ", collective pg " << coll_pg << std::endl;
-  if (pronoia_fair > 2 || (pronoia_fair && cc_mode != 12)) {
-    std::cerr << "PRONOIA_FAIR must be 0-2 and needs CC_MODE 12" << std::endl;
+  if (pronoia_fair > 12 || (pronoia_fair && cc_mode != 12)) {
+    std::cerr << "PRONOIA_FAIR must be 0-12 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
+  if (pronoia_pair_rtt > 1 || (pronoia_pair_rtt && cc_mode != 12)) {
+    std::cerr << "PRONOIA_PAIR_RTT must be 0 or 1 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  if (pronoia_wire > 1 || (pronoia_wire && cc_mode != 12)) {
+    std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  if (pronoia_pair_rtt) {
+    global_t = 0;
+    std::cout << "Pronoia: per-pair base RTT (PRONOIA_PAIR_RTT 1)" << std::endl;
+  }
+  if (pronoia_trace > 1 || (pronoia_trace && cc_mode != 12)) {
+    std::cerr << "PRONOIA_TRACE must be 0 or 1 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  if (pronoia_trace) {
+    RdmaHw::s_pnTrace = fopen("pronoia_trace.txt", "w");
+    fprintf(RdmaHw::s_pnTrace, "now node dip sport n n_ecn x1 y1 x2 y2 b0 cap d r rho_raw rho T u inc R_old R p ai\n");
+  }
   if (pronoia_fair)
-    std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : "(c) a C on every update") << std::endl;
+    std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : pronoia_fair == 2 ? "(c) a C on every update" : pronoia_fair == 3 ? "(d) slope within one packet taken as 0" : pronoia_fair == 4 ? "(e) batches of packets sent after the last update" : pronoia_fair == 5 ? "(e)+(c)" : pronoia_fair == 6 ? "(e) + one packet per loop" : pronoia_fair == 7 ? "(e) + share point in the band" : pronoia_fair == 8 ? "share point in the band" : pronoia_fair == 9 ? "(e) + share point, no a C" : pronoia_fair == 10 ? "share point, no a C" : pronoia_fair == 11 ? "(e) + share point for every queue below it, no a C" : "(e) + share point as the target below D, both ways, no a C") << std::endl;
   if (nic_token_bucket > 1) {
     std::cerr << "NIC_TOKEN_BUCKET must be 0 or 1" << std::endl;
     exit(-1);
@@ -1204,6 +1238,7 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
         rdmaHw->SetAttribute("PronoiaKmax", UintegerValue(rate2kmax[nic_rate] * 1000));
         rdmaHw->SetAttribute("PronoiaPmax", DoubleValue(rate2pmax[nic_rate]));
         rdmaHw->SetAttribute("PronoiaFair", UintegerValue(pronoia_fair));
+        rdmaHw->SetAttribute("PronoiaWire", UintegerValue(pronoia_wire));
       }
       rdmaHw->SetAttribute("RateDecreaseInterval",
                            DoubleValue(rate_decrease_interval));
