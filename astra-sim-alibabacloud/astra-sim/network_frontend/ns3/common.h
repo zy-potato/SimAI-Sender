@@ -93,6 +93,8 @@ uint32_t coll_pg = 3;
 // FIX-031: NIC_TOKEN_BUCKET 1 (default): QPs are paced by a token bucket holding one packet (the wait behind other
 // QPs' packets is made up); 0: the next packet may start one gap after the last one's actual start (HPCC simulator).
 uint32_t nic_token_bucket = 1;
+// Pronoia (CC_MODE 12) stage 3: PRONOIA_FAIR selects a fair-convergence candidate; 0 (default) is the law as designed
+uint32_t pronoia_fair = 0;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -804,6 +806,8 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> coll_pg;
       } else if (key.compare("NIC_TOKEN_BUCKET") == 0) {
         conf >> nic_token_bucket;
+      } else if (key.compare("PRONOIA_FAIR") == 0) {
+        conf >> pronoia_fair;
       } else if (key.compare("FW_SCHED") == 0) {
         conf >> fw_sched;
       } else if (key.compare("FW_CHUNK_BYTES") == 0) {
@@ -851,6 +855,12 @@ void SetConfig() {
   BEgressQueue::s_strictPriority = priority_sched;
   if (priority_sched || coll_pg != 3)
     std::cout << "priorities: " << (priority_sched ? "strict" : "round robin") << ", collective pg " << coll_pg << std::endl;
+  if (pronoia_fair > 2 || (pronoia_fair && cc_mode != 12)) {
+    std::cerr << "PRONOIA_FAIR must be 0-2 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  if (pronoia_fair)
+    std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : "(c) a C on every update") << std::endl;
   if (nic_token_bucket > 1) {
     std::cerr << "NIC_TOKEN_BUCKET must be 0 or 1" << std::endl;
     exit(-1);
@@ -1193,6 +1203,7 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
         rdmaHw->SetAttribute("PronoiaKmin", UintegerValue(rate2kmin[nic_rate] * 1000));
         rdmaHw->SetAttribute("PronoiaKmax", UintegerValue(rate2kmax[nic_rate] * 1000));
         rdmaHw->SetAttribute("PronoiaPmax", DoubleValue(rate2pmax[nic_rate]));
+        rdmaHw->SetAttribute("PronoiaFair", UintegerValue(pronoia_fair));
       }
       rdmaHw->SetAttribute("RateDecreaseInterval",
                            DoubleValue(rate_decrease_interval));
