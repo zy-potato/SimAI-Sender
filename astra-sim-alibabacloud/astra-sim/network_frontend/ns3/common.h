@@ -100,6 +100,7 @@ uint32_t pronoia_trace = 0;
 // Pronoia: PRONOIA_WIRE 1 (default since stage 4) counts the whole 56-byte data-packet header in the measured rate;
 // 0 the first patch's 44 B (r 0.29 % low), kept only to reproduce earlier results
 uint32_t pronoia_wire = 1;
+bool pronoia_wire_set = false;  // PRONOIA_WIRE given in the config (only allowed with CC_MODE 12)
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -817,6 +818,7 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> pronoia_trace;
       } else if (key.compare("PRONOIA_WIRE") == 0) {
         conf >> pronoia_wire;
+        pronoia_wire_set = true;
       } else if (key.compare("FW_SCHED") == 0) {
         conf >> fw_sched;
       } else if (key.compare("FW_CHUNK_BYTES") == 0) {
@@ -868,7 +870,7 @@ void SetConfig() {
     std::cerr << "PRONOIA_FAIR must be 0-22 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
-  if (pronoia_wire > 1 || (pronoia_wire && cc_mode != 12)) {
+  if (pronoia_wire > 1 || (pronoia_wire_set && cc_mode != 12)) {
     std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
