@@ -694,8 +694,7 @@ bool ReadConf(string network_topo,string network_conf) {
       } else if (key.compare("HAS_WIN") == 0) {
         conf >> has_win;
       } else if (key.compare("GLOBAL_T") == 0) {
-        conf >> global_t;
-        global_t = 1;
+        conf >> global_t;  // FIX-032: the value is used as configured (upstream overwrote it with 1)
       } else if (key.compare("MI_THRESH") == 0) {
         conf >> mi_thresh;
       } else if (key.compare("VAR_WIN") == 0) {
