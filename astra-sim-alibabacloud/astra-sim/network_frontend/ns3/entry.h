@@ -239,6 +239,37 @@ void start_injected_flows() {
     ApplicationContainer appCon = clientHelper.Install(n.Get(f.src));
     appCon.Start(Seconds(f.start_s));
   }
+  // Pronoia prior for injected flows: B = bytes of the flows into the same receiver released together, i.e. in the same
+  // coflow when COFLOW_FILE is given (an All-to-All step, a KV transfer), otherwise with the same start time (flows
+  // without dependencies); B = the flow's own size when unknown. Collective QPs get no entry (line-rate start).
+  if (cc_mode == 12) {
+    std::vector<int64_t> group(injected_flows.size(), -1);
+    if (!coflow_file.empty()) {
+      std::ifstream cf(coflow_file);
+      uint64_t idx, co;
+      while (cf >> idx >> co)
+        if (idx < group.size())
+          group[idx] = (int64_t)co;
+    }
+    std::map<std::pair<uint32_t, int64_t>, uint64_t> wave;  // (receiver, wave) -> bytes
+    auto key = [&](uint32_t i) -> std::pair<uint32_t, int64_t> {
+      const InjectedFlow &f = injected_flows[i];
+      if (group[i] >= 0) return {f.dst, group[i]};
+      if (f.deps.empty()) return {f.dst, -1 - llround(f.start_s * 1e9)};
+      return {f.dst, INT64_MIN};  // unknown
+    };
+    for (uint32_t i = 0; i < injected_flows.size(); i++)
+      if (!is_barrier(injected_flows[i]))
+        wave[key(i)] += injected_flows[i].size;
+    for (uint32_t i = 0; i < injected_flows.size(); i++) {
+      const InjectedFlow &f = injected_flows[i];
+      if (is_barrier(f))
+        continue;
+      auto k = key(i);
+      RdmaHw::s_pnPrior[std::make_tuple(serverAddress[f.src].Get(), serverAddress[f.dst].Get(), injected_ports[i])] =
+          k.second == INT64_MIN ? f.size : wave[k];
+    }
+  }
   if (injected_keys.size() != injected_flows.size() - barriers) {
     std::cerr << "FLOW_FILE has more than 65536 flows between one pair" << std::endl;
     exit(-1);

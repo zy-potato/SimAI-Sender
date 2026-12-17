@@ -872,7 +872,7 @@ void SetConfig() {
                      BooleanValue(dynamicth));
 
   IntHop::multi = int_multi;
-  if (cc_mode == 7) 
+  if (cc_mode == 7 || cc_mode == 12)  // Pronoia (12) also needs the send timestamp echoed in ACKs
     IntHeader::mode = IntHeader::TS;
   else if (cc_mode == 3) 
     IntHeader::mode = IntHeader::NORMAL;
@@ -1181,6 +1181,11 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
       rdmaHw->SetAttribute("L2ChunkSize", UintegerValue(l2_chunk_size));
       rdmaHw->SetAttribute("L2AckInterval", UintegerValue(l2_ack_interval));
       rdmaHw->SetAttribute("CcMode", UintegerValue(cc_mode));
+      if (cc_mode == 12) {  // Pronoia: ECN config of a switch port at the NIC rate (the receiver's downlink)
+        rdmaHw->SetAttribute("PronoiaKmin", UintegerValue(rate2kmin[nic_rate] * 1000));
+        rdmaHw->SetAttribute("PronoiaKmax", UintegerValue(rate2kmax[nic_rate] * 1000));
+        rdmaHw->SetAttribute("PronoiaPmax", DoubleValue(rate2pmax[nic_rate]));
+      }
       rdmaHw->SetAttribute("RateDecreaseInterval",
                            DoubleValue(rate_decrease_interval));
       rdmaHw->SetAttribute("MinRate", DataRateValue(DataRate(min_rate)));
