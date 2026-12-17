@@ -97,10 +97,6 @@ uint32_t nic_token_bucket = 1;
 uint32_t pronoia_fair = 0;
 // Pronoia diagnosis: PRONOIA_TRACE 1 writes one line per control batch to pronoia_trace.txt (no effect on the run)
 uint32_t pronoia_trace = 0;
-// Pronoia stage 4: PRONOIA_PAIR_RTT 1 gives Pronoia QPs the base RTT of their host pair. The platform forces GLOBAL_T 1
-// (ReadConf below, upstream SimAI), so every QP's base RTT is otherwise the network's largest (maxRtt), whatever the
-// config says; 0 (default) keeps that
-uint32_t pronoia_pair_rtt = 0;
 // Pronoia stage 4: PRONOIA_WIRE 1 counts the whole 56-byte data-packet header in the measured rate (0: 44 B, the first patch)
 uint32_t pronoia_wire = 0;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
@@ -818,8 +814,6 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> pronoia_fair;
       } else if (key.compare("PRONOIA_TRACE") == 0) {
         conf >> pronoia_trace;
-      } else if (key.compare("PRONOIA_PAIR_RTT") == 0) {
-        conf >> pronoia_pair_rtt;
       } else if (key.compare("PRONOIA_WIRE") == 0) {
         conf >> pronoia_wire;
       } else if (key.compare("FW_SCHED") == 0) {
@@ -873,18 +867,13 @@ void SetConfig() {
     std::cerr << "PRONOIA_FAIR must be 0-12 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
-  if (pronoia_pair_rtt > 1 || (pronoia_pair_rtt && cc_mode != 12)) {
-    std::cerr << "PRONOIA_PAIR_RTT must be 0 or 1 and needs CC_MODE 12" << std::endl;
-    exit(-1);
-  }
   if (pronoia_wire > 1 || (pronoia_wire && cc_mode != 12)) {
     std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
-  if (pronoia_pair_rtt) {
-    global_t = 0;
-    std::cout << "Pronoia: per-pair base RTT (PRONOIA_PAIR_RTT 1)" << std::endl;
-  }
+  if (cc_mode == 12 && global_t == 1)  // Pronoia's queueing delay is RTT minus the host pair's base RTT (FIX-032)
+    std::cerr << "warning: CC_MODE 12 (Pronoia) with GLOBAL_T 1: every QP's base RTT is the network's largest (maxRtt), "
+                 "so flows on shorter paths underestimate their queueing delay; pronoia.conf sets GLOBAL_T 0" << std::endl;
   if (pronoia_trace > 1 || (pronoia_trace && cc_mode != 12)) {
     std::cerr << "PRONOIA_TRACE must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
