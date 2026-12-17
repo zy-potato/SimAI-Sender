@@ -97,8 +97,9 @@ uint32_t nic_token_bucket = 1;
 uint32_t pronoia_fair = 0;
 // Pronoia diagnosis: PRONOIA_TRACE 1 writes one line per control batch to pronoia_trace.txt (no effect on the run)
 uint32_t pronoia_trace = 0;
-// Pronoia stage 4: PRONOIA_WIRE 1 counts the whole 56-byte data-packet header in the measured rate (0: 44 B, the first patch)
-uint32_t pronoia_wire = 0;
+// Pronoia: PRONOIA_WIRE 1 (default since stage 4) counts the whole 56-byte data-packet header in the measured rate;
+// 0 the first patch's 44 B (r 0.29 % low), kept only to reproduce earlier results
+uint32_t pronoia_wire = 1;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -863,8 +864,8 @@ void SetConfig() {
   BEgressQueue::s_strictPriority = priority_sched;
   if (priority_sched || coll_pg != 3)
     std::cout << "priorities: " << (priority_sched ? "strict" : "round robin") << ", collective pg " << coll_pg << std::endl;
-  if (pronoia_fair > 12 || (pronoia_fair && cc_mode != 12)) {
-    std::cerr << "PRONOIA_FAIR must be 0-12 and needs CC_MODE 12" << std::endl;
+  if (pronoia_fair > 22 || (pronoia_fair && cc_mode != 12)) {
+    std::cerr << "PRONOIA_FAIR must be 0-22 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
   if (pronoia_wire > 1 || (pronoia_wire && cc_mode != 12)) {
@@ -883,7 +884,7 @@ void SetConfig() {
     fprintf(RdmaHw::s_pnTrace, "now node dip sport n n_ecn x1 y1 x2 y2 b0 cap d r rho_raw rho T u inc R_old R p ai\n");
   }
   if (pronoia_fair)
-    std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : pronoia_fair == 2 ? "(c) a C on every update" : pronoia_fair == 3 ? "(d) slope within one packet taken as 0" : pronoia_fair == 4 ? "(e) batches of packets sent after the last update" : pronoia_fair == 5 ? "(e)+(c)" : pronoia_fair == 6 ? "(e) + one packet per loop" : pronoia_fair == 7 ? "(e) + share point in the band" : pronoia_fair == 8 ? "share point in the band" : pronoia_fair == 9 ? "(e) + share point, no a C" : pronoia_fair == 10 ? "share point, no a C" : pronoia_fair == 11 ? "(e) + share point for every queue below it, no a C" : "(e) + share point as the target below D, both ways, no a C") << std::endl;
+    std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : pronoia_fair == 2 ? "(c) a C on every update" : pronoia_fair == 3 ? "(d) slope within one packet taken as 0" : pronoia_fair == 4 ? "(e) batches of packets sent after the last update" : pronoia_fair == 5 ? "(e)+(c)" : pronoia_fair == 6 ? "(e) + one packet per loop" : pronoia_fair == 7 ? "(e) + share point in the band" : pronoia_fair == 8 ? "share point in the band" : pronoia_fair == 9 ? "(e) + share point, no a C" : pronoia_fair == 10 ? "share point, no a C" : pronoia_fair == 11 ? "(e) + share point for every queue below it, no a C" : pronoia_fair == 12 ? "(e) + share point as the target below D, both ways, no a C" : pronoia_fair == 13 ? "12 + gain over the loop at the target queue below D" : pronoia_fair == 14 ? "12 + gain over the loop at the target queue both ways" : pronoia_fair == 15 ? "13 + the queue the new rate meets, d + (rho - 1)(now - x2)" : pronoia_fair == 16 ? "12 + the queue the new rate meets, d + (rho - 1)(now - x2)" : pronoia_fair == 17 ? "16 + gain over the loop at max(target, queue met)" : pronoia_fair == 18 ? "17 with the share point as the target everywhere" : pronoia_fair == 19 ? "17, slope beyond one packet for the queue the new rate meets" : pronoia_fair == 20 ? "17, slope beyond one packet for that queue and for rho" : pronoia_fair == 21 ? "19 with the share point on the band (one packet, D]" : "21 with the gain also over the lag now - x2") << std::endl;
   if (nic_token_bucket > 1) {
     std::cerr << "NIC_TOKEN_BUCKET must be 0 or 1" << std::endl;
     exit(-1);
