@@ -401,6 +401,7 @@ class Sys : public Callable {
   std::map<std::pair<int,int>, MockNccl::SingleFlow> generate_net_test_flow_model(uint64_t data_size, int nums);
   std::map<std::pair<int,int>, MockNccl::SingleFlow> generate_nvl_test_flow_model(uint64_t data_size, int nums);
   std::shared_ptr<void> generate_flow_model(ParallelStrategy comm_ps,uint64_t data_size, ComType collective_type);
+  static std::shared_ptr<const std::map<std::pair<int, int>, uint64_t>> pronoia_prior(const std::shared_ptr<void>& fm, int gpus_per_node);  // Pronoia (T5)
   struct MockNccl::ncclInfo* get_nccl_Info(ParallelStrategy comm_ps, uint64_t data_size, ComType collective_type);
   bool mock_nccl_comms_init();
   bool mock_nccl_grobal_group_init();

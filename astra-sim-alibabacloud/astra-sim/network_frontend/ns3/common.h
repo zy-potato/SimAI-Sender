@@ -110,6 +110,10 @@ uint32_t pronoia_wire = 1;
 uint32_t ack_switch_prio = 0, pronoia_owd = 1;
 bool pronoia_wire_set = false;  // PRONOIA_WIRE given in the config (only allowed with CC_MODE 12)
 bool pronoia_fair_set = false, pronoia_owd_set = false;  // likewise PRONOIA_FAIR, PRONOIA_OWD
+// Pronoia (T5): PRONOIA_COLL_PRIOR gives collective messages their prior B (the bytes of the step into the receiver
+// NIC from other servers): 0 none (line-rate start of a new QP, the closed loop throughout; as before T5); 1 every
+// message posted to an idle QP restarts at C S / B; 2 also the pace cap (M) per message
+uint32_t pronoia_coll_prior = 0;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -831,6 +835,8 @@ bool ReadConf(string network_topo,string network_conf) {
       } else if (key.compare("PRONOIA_OWD") == 0) {
         conf >> pronoia_owd;
         pronoia_owd_set = true;
+      } else if (key.compare("PRONOIA_COLL_PRIOR") == 0) {
+        conf >> pronoia_coll_prior;
       } else if (key.compare("PRONOIA_WIRE") == 0) {
         conf >> pronoia_wire;
         pronoia_wire_set = true;
@@ -889,11 +895,20 @@ void SetConfig() {
     std::cerr << "ACK_SWITCH_PRIO must be 0 or 1; PRONOIA_OWD must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
+  if (pronoia_coll_prior > 2 || (pronoia_coll_prior && cc_mode != 12)) {
+    std::cerr << "PRONOIA_COLL_PRIOR must be 0, 1 or 2 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
   if (cc_mode != 12)  // the Pronoia defaults act only on Pronoia: other CCs' ACKs and runs are as before
     pronoia_fair = pronoia_owd = 0;
   else  // the values in effect (defaults included), for the logs and simai/tests/ref_vs_trace.py
     std::cout << "Pronoia: PRONOIA_FAIR " << pronoia_fair << " PRONOIA_OWD " << pronoia_owd << std::endl;
   RdmaHw::s_pnOwd = pronoia_owd;
+  RdmaHw::s_pnColl = pronoia_coll_prior;
+  if (pronoia_coll_prior)
+    std::cout << "PRONOIA_COLL_PRIOR " << pronoia_coll_prior << ": collective messages carry their prior B ("
+              << (pronoia_coll_prior == 1 ? "restart at C S / B on an idle QP" : "restart on an idle QP and the pace cap per message")
+              << ")" << std::endl;
   CustomHeader::ackCarriesRxTime = pronoia_owd;
   if (ack_switch_prio)
     std::cout << "ACK_SWITCH_PRIO 1: ACKs in the highest-priority queue of switches too" << std::endl;
@@ -917,7 +932,7 @@ void SetConfig() {
   }
   if (pronoia_trace == 2) {
     RdmaHw::s_pnAcks = fopen("pronoia_acks.txt", "w");
-    fprintf(RdmaHw::s_pnAcks, "# S now node dip sport R0 b0 C baseRtt t_dl fwdBase | P now node dip sport | A now node dip sport ts ecn acked rev unsent\n");
+    fprintf(RdmaHw::s_pnAcks, "# S now node dip sport R0 b0 C baseRtt t_dl fwdBase S B | P now node dip sport idle S B R b0 t_dl | A now node dip sport ts ecn acked rev unsent\n");
   }
   if (pronoia_fair)
     std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : pronoia_fair == 2 ? "(c) a C on every update" : pronoia_fair == 3 ? "(d) slope within one packet taken as 0" : pronoia_fair == 4 ? "(e) batches of packets sent after the last update" : pronoia_fair == 5 ? "(e)+(c)" : pronoia_fair == 6 ? "(e) + one packet per loop" : pronoia_fair == 7 ? "(e) + share point in the band" : pronoia_fair == 8 ? "share point in the band" : pronoia_fair == 9 ? "(e) + share point, no a C" : pronoia_fair == 10 ? "share point, no a C" : pronoia_fair == 11 ? "(e) + share point for every queue below it, no a C" : pronoia_fair == 12 ? "(e) + share point as the target below D, both ways, no a C" : pronoia_fair == 13 ? "12 + gain over the loop at the target queue below D" : pronoia_fair == 14 ? "12 + gain over the loop at the target queue both ways" : pronoia_fair == 15 ? "13 + the queue the new rate meets, d + (rho - 1)(now - x2)" : pronoia_fair == 16 ? "12 + the queue the new rate meets, d + (rho - 1)(now - x2)" : pronoia_fair == 17 ? "16 + gain over the loop at max(target, queue met)" : pronoia_fair == 18 ? "17 with the share point as the target everywhere" : pronoia_fair == 19 ? "17, slope beyond one packet for the queue the new rate meets" : pronoia_fair == 20 ? "17, slope beyond one packet for that queue and for rho" : pronoia_fair == 21 ? "19 with the share point on the band (one packet, D]" : pronoia_fair == 22 ? "21 with the gain also over the lag now - x2" : pronoia_fair == 23 ? "22, an empty queue probed to D over the loop at D" : pronoia_fair == 24 ? "23, the slope extrapolated no further than its span x2 - x1" : pronoia_fair == 25 ? "24, D at most half the network's base BDP (OSCAR)" : pronoia_fair == 26 ? "23, D at most half the network's base BDP (OSCAR)" : pronoia_fair == 27 ? "26, a C on every update (OSCAR)" : pronoia_fair == 28 ? "27, the slope extrapolated no further than its span x2 - x1" : "27, never faster than the pace that ends the flow at its wave's ideal end (MADD)") << std::endl;

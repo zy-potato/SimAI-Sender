@@ -49,6 +49,8 @@ struct ncclFlowTag {
   int gpus_per_node = -1; // for link type detection (NVLINK vs NET); -1 = use fallback 8
   int comm = -1; // FIX-025: communicator (ParallelStrategy) of the flow; -1 = unknown. Flows of one communicator,
                  // channel and pair share one connection (one QP, fixed sport) in the ns-3 frontend
+  uint64_t prior_bytes = 0; // Pronoia (T5): B of the message, the bytes of its collective's step into the same receiver
+                            // NIC from other servers (this message included); 0 = none (an NVLink message, or not set)
   ncclFlowTag():
     channel_id(-1),
     chunk_id(-1),

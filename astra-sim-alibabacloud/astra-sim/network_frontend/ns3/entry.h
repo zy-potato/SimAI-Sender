@@ -241,7 +241,8 @@ void start_injected_flows() {
   }
   // Pronoia prior for injected flows: B = bytes of the flows into the same receiver released together, i.e. in the same
   // coflow when COFLOW_FILE is given (an All-to-All step, a KV transfer), otherwise with the same start time (flows
-  // without dependencies); B = the flow's own size when unknown. Collective QPs get no entry (line-rate start).
+  // without dependencies); B = the flow's own size when unknown. Collective messages carry their B in the flow tag
+  // (T5, astra-sim Sys::pronoia_prior; used with PRONOIA_COLL_PRIOR 1, 2), not here.
   if (cc_mode == 12) {
     std::vector<int64_t> group(injected_flows.size(), -1);
     if (!coflow_file.empty()) {
@@ -363,7 +364,8 @@ void conn_post(int src, int dst, uint64_t size, uint16_t sport, bool nvls, Astra
     rdma->DisableNVLS();
   rdma->m_rdma->PostMessage(src, dst, size, fw_sched == 1 ? 3 : coll_pg, serverAddress[src], serverAddress[dst], sport, 100,  // FIX-029/030
                             has_win ? (global_t == 1 ? maxBdp : pairBdp[n.Get(src)][n.Get(dst)]) : 0,
-                            global_t == 1 ? maxRtt : pairRtt[src][dst], MakeNullCallback<void>());
+                            global_t == 1 ? maxRtt : pairRtt[src][dst], MakeNullCallback<void>(),
+                            pronoia_coll_prior ? tag.prior_bytes : 0);  // Pronoia (T5): the message's prior B
 }
 
 // ---- FIX-030: framework-layer scheduling at the sender (RC3 baselines, docs/s4-baselines.md section 9). A gate's
