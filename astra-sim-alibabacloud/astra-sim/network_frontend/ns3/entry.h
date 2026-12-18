@@ -242,8 +242,8 @@ void start_injected_flows() {
   // Pronoia prior for injected flows: B = bytes of the flows into the same receiver released together, i.e. in the same
   // coflow when COFLOW_FILE is given (an All-to-All step, a KV transfer), otherwise with the same start time (flows
   // without dependencies); B = the flow's own size when unknown. Collective messages carry their B in the flow tag
-  // (T5, astra-sim Sys::pronoia_prior; used with PRONOIA_COLL_PRIOR 1, 2), not here.
-  if (cc_mode == 12) {
+  // (T5, astra-sim Sys::pronoia_prior; used with PRONOIA_COLL_PRIOR 1, 2), not here. PRONOIA_PRIOR 0 (T5 D): no prior.
+  if (cc_mode == 12 && pronoia_prior) {
     std::vector<int64_t> group(injected_flows.size(), -1);
     if (!coflow_file.empty()) {
       std::ifstream cf(coflow_file);
