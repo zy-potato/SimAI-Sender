@@ -101,6 +101,10 @@ uint32_t pronoia_trace = 0;
 // Pronoia: PRONOIA_WIRE 1 (default since stage 4) counts the whole 60-byte data-packet header in the measured rate;
 // 0 the first patch's 48 B (12 B less, r 0.29 % low), kept only to reproduce earlier results
 uint32_t pronoia_wire = 1;
+// Diagnosis (step 3, default 0 = as the HPCC simulator): ACK_SWITCH_PRIO 1 also puts ACK/NACK into the highest-priority
+// queue of switches (SwitchNode/NVSwitchNode AckHighPrio; ACK_HIGH_PRIO acts only on NICs). PRONOIA_OWD 1: Pronoia
+// measures forward one-way queueing delay (receiver time - send time - the pair's forward base delay) instead of RTT
+uint32_t ack_switch_prio = 0, pronoia_owd = 0;
 bool pronoia_wire_set = false;  // PRONOIA_WIRE given in the config (only allowed with CC_MODE 12)
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
@@ -817,6 +821,10 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> pronoia_fair;
       } else if (key.compare("PRONOIA_TRACE") == 0) {
         conf >> pronoia_trace;
+      } else if (key.compare("ACK_SWITCH_PRIO") == 0) {
+        conf >> ack_switch_prio;
+      } else if (key.compare("PRONOIA_OWD") == 0) {
+        conf >> pronoia_owd;
       } else if (key.compare("PRONOIA_WIRE") == 0) {
         conf >> pronoia_wire;
         pronoia_wire_set = true;
@@ -871,6 +879,15 @@ void SetConfig() {
     std::cerr << "PRONOIA_FAIR must be 0-28 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
+  if (ack_switch_prio > 1 || pronoia_owd > 1 || (pronoia_owd && cc_mode != 12)) {
+    std::cerr << "ACK_SWITCH_PRIO must be 0 or 1; PRONOIA_OWD must be 0 or 1 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  RdmaHw::s_pnOwd = pronoia_owd;
+  if (ack_switch_prio)
+    std::cout << "ACK_SWITCH_PRIO 1: ACKs in the highest-priority queue of switches too" << std::endl;
+  if (pronoia_owd)
+    std::cout << "PRONOIA_OWD 1: Pronoia measures forward one-way queueing delay" << std::endl;
   if (pronoia_wire > 1 || (pronoia_wire_set && cc_mode != 12)) {
     std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
@@ -1295,6 +1312,8 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
         maxBdp = bdp;
       if (rtt > maxRtt)
         maxRtt = rtt;
+      if (pronoia_owd)  // forward base one-way delay of a data packet: propagation + serialization on every hop
+        RdmaHw::s_pnFwdBase[std::make_pair(n.Get(i)->GetId(), n.Get(j)->GetId())] = delay + txDelay;
     }
   }
   printf("maxRtt=%lu maxBdp=%lu\n", maxRtt, maxBdp);
@@ -1305,6 +1324,10 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
       Ptr<SwitchNode> sw = DynamicCast<SwitchNode>(n.Get(i));
       sw->SetAttribute("CcMode", UintegerValue(cc_mode));
       sw->SetAttribute("MaxRtt", UintegerValue(maxRtt));
+      if (ack_switch_prio)
+        sw->SetAttribute("AckHighPrio", UintegerValue(1));
+    } else if (n.Get(i)->GetNodeType() == 2 && ack_switch_prio) {
+      DynamicCast<NVSwitchNode>(n.Get(i))->SetAttribute("AckHighPrio", UintegerValue(1));
     }
   }
 
