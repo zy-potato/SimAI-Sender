@@ -114,6 +114,11 @@ bool pronoia_fair_set = false, pronoia_owd_set = false;  // likewise PRONOIA_FAI
 // NIC from other servers): 0 none (line-rate start of a new QP, the closed loop throughout; as before T5); 1 every
 // message posted to an idle QP restarts at C S / B; 2 also the pace cap (M) per message
 uint32_t pronoia_coll_prior = 0;
+// Pronoia (T5 A): PRONOIA_TX_TS 1 (default) the sender keeps the send time of every packet in flight (TIMELY SIGCOMM'15
+// 3.1, Swift SIGCOMM'20 3.2): data packets carry no timestamp (52 B of headers), ACKs only the receiver time (60 B);
+// 0 data packets carry it as well (INT TS mode, 60 B; ACK 62 B) and every ACK checks the record against the echoed copy
+uint32_t pronoia_tx_ts = 1;
+bool pronoia_tx_ts_set = false;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -837,6 +842,9 @@ bool ReadConf(string network_topo,string network_conf) {
         pronoia_owd_set = true;
       } else if (key.compare("PRONOIA_COLL_PRIOR") == 0) {
         conf >> pronoia_coll_prior;
+      } else if (key.compare("PRONOIA_TX_TS") == 0) {
+        conf >> pronoia_tx_ts;
+        pronoia_tx_ts_set = true;
       } else if (key.compare("PRONOIA_WIRE") == 0) {
         conf >> pronoia_wire;
         pronoia_wire_set = true;
@@ -919,6 +927,17 @@ void SetConfig() {
     std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
+  if (pronoia_tx_ts > 1 || (pronoia_tx_ts_set && cc_mode != 12)) {
+    std::cerr << "PRONOIA_TX_TS must be 0 or 1 and needs CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  if (cc_mode == 12 && pronoia_tx_ts && !pronoia_wire) {  // PRONOIA_WIRE 0 is the first patch's count of a 60 B header
+    std::cerr << "PRONOIA_WIRE 0 needs PRONOIA_TX_TS 0 (it reproduces runs whose data packets carried the send time)" << std::endl;
+    exit(-1);
+  }
+  RdmaHw::s_pnTxTs = pronoia_tx_ts;
+  if (cc_mode == 12 && !pronoia_tx_ts)
+    std::cout << "PRONOIA_TX_TS 0: data packets carry the send time (60 B of headers), checked against the sender's record" << std::endl;
   if (cc_mode == 12 && global_t == 1)  // Pronoia's queueing delay is RTT minus the host pair's base RTT (FIX-032)
     std::cerr << "warning: CC_MODE 12 (Pronoia) with GLOBAL_T 1: every QP's base RTT is the network's largest (maxRtt), "
                  "so flows on shorter paths underestimate their queueing delay; pronoia.conf sets GLOBAL_T 0" << std::endl;
@@ -957,7 +976,7 @@ void SetConfig() {
                      BooleanValue(dynamicth));
 
   IntHop::multi = int_multi;
-  if (cc_mode == 7 || cc_mode == 12)  // Pronoia (12) also needs the send timestamp echoed in ACKs
+  if (cc_mode == 7 || (cc_mode == 12 && !pronoia_tx_ts))  // Pronoia (12) keeps its send times (PRONOIA_TX_TS 1)
     IntHeader::mode = IntHeader::TS;
   else if (cc_mode == 3) 
     IntHeader::mode = IntHeader::NORMAL;
