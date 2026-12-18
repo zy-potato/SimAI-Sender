@@ -898,8 +898,8 @@ void SetConfig() {
   if (ack_switch_prio)
     std::cout << "ACK_SWITCH_PRIO 1: ACKs in the highest-priority queue of switches too" << std::endl;
   if (pronoia_owd)
-    std::cout << "PRONOIA_OWD 1: Pronoia measures forward one-way queueing delay (ACKs carry the receiver time, "
-              << CustomHeader::GetAckSerializedSize() << " B after IPv4)" << std::endl;
+    std::cout << "PRONOIA_OWD 1: Pronoia measures forward one-way queueing delay (ACKs carry the receiver time, 4 B)"
+              << std::endl;
   if (pronoia_wire > 1 || (pronoia_wire_set && cc_mode != 12)) {
     std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
     exit(-1);
