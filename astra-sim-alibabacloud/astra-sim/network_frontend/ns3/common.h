@@ -93,42 +93,15 @@ uint32_t coll_pg = 3;
 // FIX-031: NIC_TOKEN_BUCKET 1 (default): QPs are paced by a token bucket holding one packet (the wait behind other
 // QPs' packets is made up); 0: the next packet may start one gap after the last one's actual start (HPCC simulator).
 uint32_t nic_token_bucket = 1;
-// Pronoia (CC_MODE 12): PRONOIA_FAIR selects the control law. 29 (default since T4, 2026-12-18) is m29; 0 is the law as
-// first designed and 1-28 the earlier candidates, kept to reproduce earlier results
-uint32_t pronoia_fair = 29;
 // Pronoia diagnosis: PRONOIA_TRACE 1 writes one line per control batch to pronoia_trace.txt (no effect on the run);
-// 2 also every ACK, flow start and post with the ACK's reverse-path time to pronoia_acks.txt
+// 2 also every ACK, flow start and post to pronoia_acks.txt (simai/tests/ref_vs_trace.py)
 uint32_t pronoia_trace = 0;
-// Pronoia: PRONOIA_WIRE 1 (default since stage 4) counts the whole 60-byte data-packet header in the measured rate;
-// 0 the first patch's 48 B (12 B less, r 0.29 % low), kept only to reproduce earlier results
-uint32_t pronoia_wire = 1;
-// Diagnosis (step 3, default 0 = as the HPCC simulator): ACK_SWITCH_PRIO 1 also puts ACK/NACK into the highest-priority
-// queue of switches (SwitchNode/NVSwitchNode AckHighPrio; ACK_HIGH_PRIO acts only on NICs).
-// Pronoia: PRONOIA_OWD 1 (default since T4) measures the forward one-way queueing delay: every ACK/NACK carries the time
-// its data packet reached the receiver (4 B, CustomHeader::ackCarriesRxTime), minus the send time and the pair's
-// forward base delay; 0: RTT - base RTT (as first designed; ACKs as the other CCs')
-uint32_t ack_switch_prio = 0, pronoia_owd = 1;
-bool pronoia_wire_set = false;  // PRONOIA_WIRE given in the config (only allowed with CC_MODE 12)
-bool pronoia_fair_set = false, pronoia_owd_set = false;  // likewise PRONOIA_FAIR, PRONOIA_OWD
-// Pronoia (T5): PRONOIA_COLL_PRIOR gives collective messages their prior B (the bytes of the step into the receiver
-// NIC from other servers): 0 none (line-rate start of a new QP, the closed loop throughout; as before T5); 1 every
-// message posted to an idle QP restarts at C S / B; 2 also the pace cap (M) per message
+// Pronoia: PRONOIA_COLL_PRIOR gives collective messages their prior B (the bytes of the step into the receiver NIC from
+// other servers): 0 none; 1 every message posted to an idle QP restarts at C S / B; 2 also the pace cap (M) per message
 uint32_t pronoia_coll_prior = 0;
-// Pronoia (T5 A): PRONOIA_TX_TS 1 (default) the sender keeps the send time of every packet in flight (TIMELY SIGCOMM'15
-// 3.1, Swift SIGCOMM'20 3.2): data packets carry no timestamp (52 B of headers), ACKs only the receiver time (60 B);
-// 0 data packets carry it as well (INT TS mode, 60 B; ACK 62 B) and every ACK checks the record against the echoed copy
-uint32_t pronoia_tx_ts = 1;
-bool pronoia_tx_ts_set = false;
-// Pronoia (T5 C1): PRONOIA_WIN bounds the bytes in flight next to the rate: 0 none (default), 1 OSCAR's window
-// max(R (T0 + D), C T0) plus R times the ACK's reverse queueing, 2 the same without the BDP floor, 3 R T0 (HPCC-like)
-// 4 (K3-a) window 1 only until the first rate update after a flow's start or a message's restart
-uint32_t pronoia_win = 0;
-// Pronoia (T5 P1): PRONOIA_ABL, ablation bits of M1 (PRONOIA_FAIR 34 only; RdmaHw PN_ABL_*), default 0
-uint32_t pronoia_abl = 0;
-// Pronoia (T5 D): PRONOIA_PRIOR 0 switches module one off (no prior: every flow and message starts at C, no pace cap;
-// PRONOIA_COLL_PRIOR then counts as 0); 1 (default) as before
+// Pronoia: PRONOIA_PRIOR 0 switches module one off (no prior: every flow and message starts at C, no pace cap;
+// PRONOIA_COLL_PRIOR then counts as 0); 1 (default)
 uint32_t pronoia_prior = 1;
-bool pronoia_win_set = false, pronoia_prior_set = false;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -840,32 +813,12 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> coll_pg;
       } else if (key.compare("NIC_TOKEN_BUCKET") == 0) {
         conf >> nic_token_bucket;
-      } else if (key.compare("PRONOIA_FAIR") == 0) {
-        conf >> pronoia_fair;
-        pronoia_fair_set = true;
       } else if (key.compare("PRONOIA_TRACE") == 0) {
         conf >> pronoia_trace;
-      } else if (key.compare("ACK_SWITCH_PRIO") == 0) {
-        conf >> ack_switch_prio;
-      } else if (key.compare("PRONOIA_OWD") == 0) {
-        conf >> pronoia_owd;
-        pronoia_owd_set = true;
       } else if (key.compare("PRONOIA_COLL_PRIOR") == 0) {
         conf >> pronoia_coll_prior;
-      } else if (key.compare("PRONOIA_TX_TS") == 0) {
-        conf >> pronoia_tx_ts;
-        pronoia_tx_ts_set = true;
-      } else if (key.compare("PRONOIA_ABL") == 0) {
-        conf >> pronoia_abl;
-      } else if (key.compare("PRONOIA_WIN") == 0) {
-        conf >> pronoia_win;
-        pronoia_win_set = true;
       } else if (key.compare("PRONOIA_PRIOR") == 0) {
         conf >> pronoia_prior;
-        pronoia_prior_set = true;
-      } else if (key.compare("PRONOIA_WIRE") == 0) {
-        conf >> pronoia_wire;
-        pronoia_wire_set = true;
       } else if (key.compare("FW_SCHED") == 0) {
         conf >> fw_sched;
       } else if (key.compare("FW_CHUNK_BYTES") == 0) {
@@ -913,88 +866,25 @@ void SetConfig() {
   BEgressQueue::s_strictPriority = priority_sched;
   if (priority_sched || coll_pg != 3)
     std::cout << "priorities: " << (priority_sched ? "strict" : "round robin") << ", collective pg " << coll_pg << std::endl;
-  if (pronoia_fair > 34 || (pronoia_fair_set && pronoia_fair && cc_mode != 12)) {
-    std::cerr << "PRONOIA_FAIR must be 0-34 and needs CC_MODE 12" << std::endl;
+  if (pronoia_trace > 2 || pronoia_coll_prior > 2 || pronoia_prior > 1 ||
+      (cc_mode != 12 && (pronoia_trace || pronoia_coll_prior || !pronoia_prior))) {
+    std::cerr << "PRONOIA_TRACE 0-2, PRONOIA_COLL_PRIOR 0-2 and PRONOIA_PRIOR 0-1 need CC_MODE 12" << std::endl;
     exit(-1);
   }
-  if (pronoia_abl > 1023 || (pronoia_abl && pronoia_fair != 34)) {
-    std::cerr << "PRONOIA_ABL must be 0-1023 and needs PRONOIA_FAIR 34" << std::endl;
-    exit(-1);
-  }
-  if ((pronoia_fair == 30 || pronoia_fair == 31 || pronoia_fair >= 33) && !pronoia_owd) {  // C3-b drops the ECN cap of the RTT path
-    std::cerr << "PRONOIA_FAIR 30, 31, 33, 34 (no ECN cap) need PRONOIA_OWD 1" << std::endl;
-    exit(-1);
-  }
-  if (pronoia_win > 4 || pronoia_prior > 1 || ((pronoia_win_set || pronoia_prior_set) && cc_mode != 12)) {
-    std::cerr << "PRONOIA_WIN must be 0-4 and PRONOIA_PRIOR 0 or 1; both need CC_MODE 12" << std::endl;
-    exit(-1);
-  }
-  if (!pronoia_prior && pronoia_coll_prior) {
-    std::cout << "PRONOIA_PRIOR 0: PRONOIA_COLL_PRIOR " << pronoia_coll_prior << " counts as 0" << std::endl;
+  if (!pronoia_prior)
     pronoia_coll_prior = 0;
-  }
-  if (ack_switch_prio > 1 || pronoia_owd > 1 || (pronoia_owd_set && pronoia_owd && cc_mode != 12)) {
-    std::cerr << "ACK_SWITCH_PRIO must be 0 or 1; PRONOIA_OWD must be 0 or 1 and needs CC_MODE 12" << std::endl;
-    exit(-1);
-  }
-  if (pronoia_coll_prior > 2 || (pronoia_coll_prior && cc_mode != 12)) {
-    std::cerr << "PRONOIA_COLL_PRIOR must be 0, 1 or 2 and needs CC_MODE 12" << std::endl;
-    exit(-1);
-  }
-  if (cc_mode != 12)  // the Pronoia defaults act only on Pronoia: other CCs' ACKs and runs are as before
-    pronoia_fair = pronoia_owd = 0;
-  else  // the values in effect (defaults included), for the logs and simai/tests/ref_vs_trace.py
-    std::cout << "Pronoia: PRONOIA_FAIR " << pronoia_fair << " PRONOIA_OWD " << pronoia_owd << " PRONOIA_TX_TS " << pronoia_tx_ts
-              << " PRONOIA_WIN " << pronoia_win << " PRONOIA_PRIOR " << pronoia_prior << " PRONOIA_ABL " << pronoia_abl << std::endl;
-  RdmaHw::s_pnOwd = pronoia_owd;
+  if (cc_mode == 12)  // the values in effect, for the logs
+    std::cout << "Pronoia: PRONOIA_PRIOR " << pronoia_prior << " PRONOIA_COLL_PRIOR " << pronoia_coll_prior << std::endl;
   RdmaHw::s_pnColl = pronoia_coll_prior;
-  RdmaHw::s_pnWin = pronoia_win;
-  RdmaHw::s_pnAbl = pronoia_abl;
-  if (pronoia_coll_prior)
-    std::cout << "PRONOIA_COLL_PRIOR " << pronoia_coll_prior << ": collective messages carry their prior B ("
-              << (pronoia_coll_prior == 1 ? "restart at C S / B on an idle QP" : "restart on an idle QP and the pace cap per message")
-              << ")" << std::endl;
-  CustomHeader::ackCarriesRxTime = pronoia_owd;
-  if (ack_switch_prio)
-    std::cout << "ACK_SWITCH_PRIO 1: ACKs in the highest-priority queue of switches too" << std::endl;
-  if (pronoia_owd)
-    std::cout << "PRONOIA_OWD 1: Pronoia measures forward one-way queueing delay (ACKs carry the receiver time, 4 B)"
-              << std::endl;
-  if (pronoia_wire > 1 || (pronoia_wire_set && cc_mode != 12)) {
-    std::cerr << "PRONOIA_WIRE must be 0 or 1 and needs CC_MODE 12" << std::endl;
-    exit(-1);
-  }
-  if (pronoia_win)
-    std::cout << "PRONOIA_WIN " << pronoia_win << ": bytes in flight bounded by " << (pronoia_win == 1 ? "max(R (T0 + D), C T0)" : pronoia_win == 4 ? "max(R (T0 + D), C T0) until the first update after a start" : pronoia_win == 2 ? "R (T0 + D)" : "R T0")
-              << " + R y_rev" << std::endl;
-  if (pronoia_tx_ts > 1 || (pronoia_tx_ts_set && cc_mode != 12)) {
-    std::cerr << "PRONOIA_TX_TS must be 0 or 1 and needs CC_MODE 12" << std::endl;
-    exit(-1);
-  }
-  if (cc_mode == 12 && pronoia_tx_ts && !pronoia_wire) {  // PRONOIA_WIRE 0 is the first patch's count of a 60 B header
-    std::cerr << "PRONOIA_WIRE 0 needs PRONOIA_TX_TS 0 (it reproduces runs whose data packets carried the send time)" << std::endl;
-    exit(-1);
-  }
-  RdmaHw::s_pnTxTs = pronoia_tx_ts;
-  if (cc_mode == 12 && !pronoia_tx_ts)
-    std::cout << "PRONOIA_TX_TS 0: data packets carry the send time (60 B of headers), checked against the sender's record" << std::endl;
-  if (cc_mode == 12 && global_t == 1)  // Pronoia's queueing delay is RTT minus the host pair's base RTT (FIX-032)
-    std::cerr << "warning: CC_MODE 12 (Pronoia) with GLOBAL_T 1: every QP's base RTT is the network's largest (maxRtt), "
-                 "so flows on shorter paths underestimate their queueing delay; pronoia.conf sets GLOBAL_T 0" << std::endl;
-  if (pronoia_trace > 2 || (pronoia_trace && cc_mode != 12)) {
-    std::cerr << "PRONOIA_TRACE must be 0, 1 or 2 and needs CC_MODE 12" << std::endl;
-    exit(-1);
-  }
+  CustomHeader::ackCarriesRxTime = cc_mode == 12;  // the receiver time for the one-way delay (4 B)
   if (pronoia_trace) {
     RdmaHw::s_pnTrace = fopen("pronoia_trace.txt", "w");
-    fprintf(RdmaHw::s_pnTrace, "now node dip sport n n_ecn x1 y1 x2 y2 b0 cap d r rho_raw rho T u inc R_old R p ai win\n");
+    fprintf(RdmaHw::s_pnTrace, "now node dip sport n x1 y1 x2 y2 b0 d r rho u inc R_old R ai win\n");
   }
   if (pronoia_trace == 2) {
     RdmaHw::s_pnAcks = fopen("pronoia_acks.txt", "w");
     fprintf(RdmaHw::s_pnAcks, "# S now node dip sport R0 b0 C baseRtt t_dl fwdBase S B | P now node dip sport idle S B R b0 t_dl | A now node dip sport ts ecn acked rev unsent\n");
   }
-  if (pronoia_fair)
-    std::cout << "Pronoia fair-convergence candidate " << (pronoia_fair == 1 ? "(b) smoothed r, rho" : pronoia_fair == 2 ? "(c) a C on every update" : pronoia_fair == 3 ? "(d) slope within one packet taken as 0" : pronoia_fair == 4 ? "(e) batches of packets sent after the last update" : pronoia_fair == 5 ? "(e)+(c)" : pronoia_fair == 6 ? "(e) + one packet per loop" : pronoia_fair == 7 ? "(e) + share point in the band" : pronoia_fair == 8 ? "share point in the band" : pronoia_fair == 9 ? "(e) + share point, no a C" : pronoia_fair == 10 ? "share point, no a C" : pronoia_fair == 11 ? "(e) + share point for every queue below it, no a C" : pronoia_fair == 12 ? "(e) + share point as the target below D, both ways, no a C" : pronoia_fair == 13 ? "12 + gain over the loop at the target queue below D" : pronoia_fair == 14 ? "12 + gain over the loop at the target queue both ways" : pronoia_fair == 15 ? "13 + the queue the new rate meets, d + (rho - 1)(now - x2)" : pronoia_fair == 16 ? "12 + the queue the new rate meets, d + (rho - 1)(now - x2)" : pronoia_fair == 17 ? "16 + gain over the loop at max(target, queue met)" : pronoia_fair == 18 ? "17 with the share point as the target everywhere" : pronoia_fair == 19 ? "17, slope beyond one packet for the queue the new rate meets" : pronoia_fair == 20 ? "17, slope beyond one packet for that queue and for rho" : pronoia_fair == 21 ? "19 with the share point on the band (one packet, D]" : pronoia_fair == 22 ? "21 with the gain also over the lag now - x2" : pronoia_fair == 23 ? "22, an empty queue probed to D over the loop at D" : pronoia_fair == 24 ? "23, the slope extrapolated no further than its span x2 - x1" : pronoia_fair == 25 ? "24, D at most half the network's base BDP (OSCAR)" : pronoia_fair == 26 ? "23, D at most half the network's base BDP (OSCAR)" : pronoia_fair == 27 ? "26, a C on every update (OSCAR)" : pronoia_fair == 28 ? "27, the slope extrapolated no further than its span x2 - x1" : pronoia_fair == 29 ? "27, never faster than the pace that ends the flow at its wave's ideal end (MADD)" : pronoia_fair == 30 ? "29, no ECN cap on the one-way delay (T5 C3-b)" : pronoia_fair == 31 ? "30 + fast decrease on the skipped ACKs against the rate before the update (T5 C2)" : pronoia_fair == 33 ? "30, the slope beyond one packet also for rho (K3-b)" : pronoia_fair == 34 ? "M1: 30 as one expression per step (T5 prune)" : "29, the ECN cap clips both ends, slope computed (T5 C3-a)") << std::endl;
   if (nic_token_bucket > 1) {
     std::cerr << "NIC_TOKEN_BUCKET must be 0 or 1" << std::endl;
     exit(-1);
@@ -1016,7 +906,7 @@ void SetConfig() {
                      BooleanValue(dynamicth));
 
   IntHop::multi = int_multi;
-  if (cc_mode == 7 || (cc_mode == 12 && !pronoia_tx_ts))  // Pronoia (12) keeps its send times (PRONOIA_TX_TS 1)
+  if (cc_mode == 7) 
     IntHeader::mode = IntHeader::TS;
   else if (cc_mode == 3) 
     IntHeader::mode = IntHeader::NORMAL;
@@ -1325,20 +1215,13 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
       rdmaHw->SetAttribute("L2ChunkSize", UintegerValue(l2_chunk_size));
       rdmaHw->SetAttribute("L2AckInterval", UintegerValue(l2_ack_interval));
       rdmaHw->SetAttribute("CcMode", UintegerValue(cc_mode));
-      if (cc_mode == 12) {  // Pronoia: ECN config of a switch port at the NIC rate (the receiver's downlink)
-        if (!rate2kmin.count(nic_rate) || !rate2kmax.count(nic_rate) || !rate2pmax.count(nic_rate)) {
-          std::cerr << "CC_MODE 12 (Pronoia): KMIN_MAP/KMAX_MAP/PMAX_MAP have no entry for the NIC rate " << nic_rate << std::endl;
-          exit(1);
-        }
-        if (l2_ack_interval != 1) {
-          std::cerr << "CC_MODE 12 (Pronoia) needs L2_ACK_INTERVAL 1: the ACK echoes only the ECN mark of the packet it acknowledges" << std::endl;
+      if (cc_mode == 12) {  // Pronoia: K_min of a switch port at the NIC rate (the receiver's downlink), D = K_min / C
+        if (!rate2kmin.count(nic_rate) || l2_ack_interval != 1) {
+          std::cerr << "CC_MODE 12 (Pronoia) needs a KMIN_MAP entry for the NIC rate " << nic_rate
+                    << " and L2_ACK_INTERVAL 1 (one ACK per packet: its send time)" << std::endl;
           exit(1);
         }
         rdmaHw->SetAttribute("PronoiaKmin", UintegerValue(rate2kmin[nic_rate] * 1000));
-        rdmaHw->SetAttribute("PronoiaKmax", UintegerValue(rate2kmax[nic_rate] * 1000));
-        rdmaHw->SetAttribute("PronoiaPmax", DoubleValue(rate2pmax[nic_rate]));
-        rdmaHw->SetAttribute("PronoiaFair", UintegerValue(pronoia_fair));
-        rdmaHw->SetAttribute("PronoiaWire", UintegerValue(pronoia_wire));
       }
       rdmaHw->SetAttribute("RateDecreaseInterval",
                            DoubleValue(rate_decrease_interval));
@@ -1398,22 +1281,18 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
         maxBdp = bdp;
       if (rtt > maxRtt)
         maxRtt = rtt;
-      if (pronoia_owd)  // forward base one-way delay of a data packet: propagation + serialization on every hop
+      if (cc_mode == 12)  // Pronoia: forward base one-way delay of a data packet, propagation + serialization per hop
         RdmaHw::s_pnFwdBase[std::make_pair(n.Get(i)->GetId(), n.Get(j)->GetId())] = delay + txDelay;
     }
   }
   printf("maxRtt=%lu maxBdp=%lu\n", maxRtt, maxBdp);
-  RdmaHw::s_pnNetRtt = maxRtt;  // Pronoia PRONOIA_FAIR 25
+  RdmaHw::s_pnNetRtt = maxRtt;  // Pronoia: D <= RTT_max / 2
 
   for (uint32_t i = 0; i < node_num; i++) {
     if (n.Get(i)->GetNodeType() == 1) { 
       Ptr<SwitchNode> sw = DynamicCast<SwitchNode>(n.Get(i));
       sw->SetAttribute("CcMode", UintegerValue(cc_mode));
       sw->SetAttribute("MaxRtt", UintegerValue(maxRtt));
-      if (ack_switch_prio)
-        sw->SetAttribute("AckHighPrio", UintegerValue(1));
-    } else if (n.Get(i)->GetNodeType() == 2 && ack_switch_prio) {
-      DynamicCast<NVSwitchNode>(n.Get(i))->SetAttribute("AckHighPrio", UintegerValue(1));
     }
   }
 
