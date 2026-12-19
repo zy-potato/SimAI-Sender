@@ -917,8 +917,8 @@ void SetConfig() {
     std::cerr << "PRONOIA_FAIR must be 0-34 and needs CC_MODE 12" << std::endl;
     exit(-1);
   }
-  if (pronoia_abl > 255 || (pronoia_abl && pronoia_fair != 34)) {
-    std::cerr << "PRONOIA_ABL must be 0-255 and needs PRONOIA_FAIR 34" << std::endl;
+  if (pronoia_abl > 1023 || (pronoia_abl && pronoia_fair != 34)) {
+    std::cerr << "PRONOIA_ABL must be 0-1023 and needs PRONOIA_FAIR 34" << std::endl;
     exit(-1);
   }
   if ((pronoia_fair == 30 || pronoia_fair == 31 || pronoia_fair >= 33) && !pronoia_owd) {  // C3-b drops the ECN cap of the RTT path
