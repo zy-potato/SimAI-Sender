@@ -102,6 +102,9 @@ uint32_t pronoia_coll_prior = 0;
 // Pronoia: PRONOIA_PRIOR 0 switches module one off (no prior: every flow and message starts at C, no pace cap;
 // PRONOIA_COLL_PRIOR then counts as 0); 1 (default)
 uint32_t pronoia_prior = 1;
+// OSCAR (CC_MODE 13) parameters other than the paper's Table 4 defaults, to rerun the authors' configs exactly
+double oscar_ai = 0.001;     // U_AI
+uint64_t oscar_tau_ns = 0;   // estimator period; 0 = 0.5 x base RTT
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -819,6 +822,10 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> pronoia_coll_prior;
       } else if (key.compare("PRONOIA_PRIOR") == 0) {
         conf >> pronoia_prior;
+      } else if (key.compare("OSCAR_AI") == 0) {
+        conf >> oscar_ai;
+      } else if (key.compare("OSCAR_TAU_NS") == 0) {
+        conf >> oscar_tau_ns;
       } else if (key.compare("FW_SCHED") == 0) {
         conf >> fw_sched;
       } else if (key.compare("FW_CHUNK_BYTES") == 0) {
@@ -876,6 +883,10 @@ void SetConfig() {
   if (cc_mode == 12)  // the values in effect, for the logs
     std::cout << "Pronoia: PRONOIA_PRIOR " << pronoia_prior << " PRONOIA_COLL_PRIOR " << pronoia_coll_prior << std::endl;
   RdmaHw::s_pnColl = pronoia_coll_prior;
+  RdmaHw::s_oscAi = oscar_ai;
+  RdmaHw::s_oscTau = oscar_tau_ns;
+  if (cc_mode == 13)
+    std::cout << "OSCAR: U_AI " << oscar_ai << " tau " << (oscar_tau_ns ? std::to_string(oscar_tau_ns) + " ns" : "0.5 x base RTT") << std::endl;
   CustomHeader::ackCarriesRxTime = cc_mode == 12;  // the receiver time for the one-way delay (4 B)
   if (pronoia_trace) {
     RdmaHw::s_pnTrace = fopen("pronoia_trace.txt", "w");
