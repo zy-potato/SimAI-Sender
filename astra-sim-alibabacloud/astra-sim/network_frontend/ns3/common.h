@@ -102,6 +102,9 @@ uint32_t pronoia_coll_prior = 0;
 // Pronoia: PRONOIA_PRIOR 0 switches module one off (no prior: every flow and message starts at C, no pace cap;
 // PRONOIA_COLL_PRIOR then counts as 0); 1 (default)
 uint32_t pronoia_prior = 1;
+// Pronoia constants for the sensitivity study (defaults = the law): W / RTT0, a, ACKs per batch, D <= frac x RTT_max
+double pronoia_w = 0.5, pronoia_a = 0.001, pronoia_d_frac = 0.5;
+uint32_t pronoia_n_min = 3;
 // RC1 control (user 2026-12-20): INIT_RATE_N n > 0 starts every new QP of DCQCN (CC_MODE 1) or HPCC (CC_MODE 3) at C / n
 // instead of line rate, a static per-job start rate set by hand; 0 (default) = unchanged. Only the start rate changes.
 uint32_t init_rate_n = 0;
@@ -822,6 +825,14 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> pronoia_coll_prior;
       } else if (key.compare("PRONOIA_PRIOR") == 0) {
         conf >> pronoia_prior;
+      } else if (key.compare("PRONOIA_W") == 0) {
+        conf >> pronoia_w;
+      } else if (key.compare("PRONOIA_A") == 0) {
+        conf >> pronoia_a;
+      } else if (key.compare("PRONOIA_N_MIN") == 0) {
+        conf >> pronoia_n_min;
+      } else if (key.compare("PRONOIA_D_FRAC") == 0) {
+        conf >> pronoia_d_frac;
       } else if (key.compare("INIT_RATE_N") == 0) {
         conf >> init_rate_n;
       } else if (key.compare("FW_SCHED") == 0) {
@@ -881,6 +892,13 @@ void SetConfig() {
   if (cc_mode == 12)  // the values in effect, for the logs
     std::cout << "Pronoia: PRONOIA_PRIOR " << pronoia_prior << " PRONOIA_COLL_PRIOR " << pronoia_coll_prior << std::endl;
   RdmaHw::s_pnColl = pronoia_coll_prior;
+  if (cc_mode != 12 && (pronoia_w != 0.5 || pronoia_a != 0.001 || pronoia_n_min != 3 || pronoia_d_frac != 0.5)) {
+    std::cerr << "PRONOIA_W, PRONOIA_A, PRONOIA_N_MIN and PRONOIA_D_FRAC need CC_MODE 12" << std::endl;
+    exit(-1);
+  }
+  RdmaHw::s_pnW = pronoia_w; RdmaHw::s_pnA = pronoia_a; RdmaHw::s_pnNMin = pronoia_n_min; RdmaHw::s_pnDFrac = pronoia_d_frac;
+  if (cc_mode == 12)
+    std::cout << "Pronoia: W " << pronoia_w << " x RTT0, a " << pronoia_a << ", " << pronoia_n_min << " ACKs, D <= " << pronoia_d_frac << " x RTT_max" << std::endl;
   if (init_rate_n && cc_mode != 1 && cc_mode != 3) {
     std::cerr << "INIT_RATE_N needs CC_MODE 1 (DCQCN) or 3 (HPCC)" << std::endl;
     exit(-1);
