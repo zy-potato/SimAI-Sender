@@ -105,6 +105,8 @@ uint32_t pronoia_prior = 1;
 // OSCAR (CC_MODE 13) parameters other than the paper's Table 4 defaults, to rerun the authors' configs exactly
 double oscar_ai = 0.001;     // U_AI
 uint64_t oscar_tau_ns = 0;   // estimator period; 0 = 0.5 x base RTT
+// Swift (CC_MODE 14) base target delay: 25 us as the OSCAR authors' Swift config (100 Gb/s); 6250 scales its bytes to 400 Gb/s
+uint64_t swift_base_target_ns = 25000;
 // FIX-030 (RC3 framework-layer baselines): FW_SCHED 1 = ByteScheduler-style sender scheduling: every GPU releases its
 // transfers (injected flows cut into FW_CHUNK_BYTES chunks; collective messages whole) by class priority (the flow's pg
 // in FLOW_FILE, COLL_PG for collectives; smaller first), then in order of readiness, keeping at most FW_CREDIT_BYTES
@@ -826,6 +828,8 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> oscar_ai;
       } else if (key.compare("OSCAR_TAU_NS") == 0) {
         conf >> oscar_tau_ns;
+      } else if (key.compare("SWIFT_BASE_TARGET_NS") == 0) {
+        conf >> swift_base_target_ns;
       } else if (key.compare("FW_SCHED") == 0) {
         conf >> fw_sched;
       } else if (key.compare("FW_CHUNK_BYTES") == 0) {
@@ -885,6 +889,9 @@ void SetConfig() {
   RdmaHw::s_pnColl = pronoia_coll_prior;
   RdmaHw::s_oscAi = oscar_ai;
   RdmaHw::s_oscTau = oscar_tau_ns;
+  RdmaHw::s_swfBaseTarget = (double)swift_base_target_ns;
+  if (cc_mode == 14)
+    std::cout << "Swift: base target " << swift_base_target_ns << " ns" << std::endl;
   if (cc_mode == 13)
     std::cout << "OSCAR: U_AI " << oscar_ai << " tau " << (oscar_tau_ns ? std::to_string(oscar_tau_ns) + " ns" : "0.5 x base RTT") << std::endl;
   CustomHeader::ackCarriesRxTime = cc_mode == 12;  // the receiver time for the one-way delay (4 B)
