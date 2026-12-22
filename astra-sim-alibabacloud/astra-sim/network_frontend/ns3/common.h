@@ -95,9 +95,9 @@ uint32_t coll_pg = 3;
 uint32_t nic_token_bucket = 1;
 // Pronoia (CC_MODE 12). PRONOIA_TRACE 1 writes one line per rate update to pronoia_trace.txt, 2 also every flow start,
 // resume and ACK to pronoia_acks.txt (simai/tests/ref_vs_trace.py). The law's constants (defaults in RdmaHw::PronoiaConfig):
-// PRONOIA_N (packets per batch), PRONOIA_D_FRAC (D / RTT_max), PRONOIA_LOOPS (T / RTT);
+// PRONOIA_N (packets per batch), PRONOIA_D_FRAC (D / RTT_max);
 // ablation: PRONOIA_START (start window in BDP, 0 = the first batch), PRONOIA_P (exponent of the target, 0.5),
-// PRONOIA_ONCE (1: one update per loop), PRONOIA_WIN (window after the start in BDP, 0 = C (T0 + D))
+// PRONOIA_LOOPS (T in loops, 0 = t - x1), PRONOIA_ONCE (1: one update per loop), PRONOIA_WIN (window after the start in BDP, 0 = C (T0 + D))
 uint32_t pronoia_trace = 0;
 // RC1 control (user 2026-12-20): INIT_RATE_N n > 0 starts every new QP of DCQCN (CC_MODE 1) or HPCC (CC_MODE 3) at C / n
 // instead of line rate, a static per-job start rate set by hand; 0 (default) = unchanged. Only the start rate changes.
@@ -820,8 +820,6 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> RdmaHw::s_pn.N;
       } else if (key.compare("PRONOIA_D_FRAC") == 0) {
         conf >> RdmaHw::s_pn.d;
-      } else if (key.compare("PRONOIA_SPAN") == 0) {
-        conf >> RdmaHw::s_pn.span;
       } else if (key.compare("PRONOIA_LOOPS") == 0) {
         conf >> RdmaHw::s_pn.loops;
       } else if (key.compare("PRONOIA_ONCE") == 0) {
@@ -888,7 +886,7 @@ void SetConfig() {
     exit(-1);
   }
   if (cc_mode == 12)
-    std::cout << "Pronoia: N " << RdmaHw::s_pn.N << ", D " << RdmaHw::s_pn.d << " x RTT_max, T " << RdmaHw::s_pn.loops << " loops, start " << RdmaHw::s_pn.start << " BDP (0: N packets), p " << RdmaHw::s_pn.p << ", once " << RdmaHw::s_pn.once << ", win " << RdmaHw::s_pn.win << " BDP (0: C (T0 + D))" << std::endl;
+    std::cout << "Pronoia: N " << RdmaHw::s_pn.N << ", D " << RdmaHw::s_pn.d << " x RTT_max, T " << RdmaHw::s_pn.loops << " loops (0: t - x1), start " << RdmaHw::s_pn.start << " BDP (0: N packets), p " << RdmaHw::s_pn.p << ", once " << RdmaHw::s_pn.once << ", win " << RdmaHw::s_pn.win << " BDP (0: C (T0 + D))" << std::endl;
   if (init_rate_n && cc_mode != 1 && cc_mode != 3) {
     std::cerr << "INIT_RATE_N needs CC_MODE 1 (DCQCN) or 3 (HPCC)" << std::endl;
     exit(-1);
