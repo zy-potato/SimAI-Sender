@@ -1222,13 +1222,9 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
       rdmaHw->SetAttribute("L2ChunkSize", UintegerValue(l2_chunk_size));
       rdmaHw->SetAttribute("L2AckInterval", UintegerValue(l2_ack_interval));
       rdmaHw->SetAttribute("CcMode", UintegerValue(cc_mode));
-      if (cc_mode == 12) {  // Pronoia: K_min of a switch port at the NIC rate (the receiver's downlink), D = K_min / C
-        if (!rate2kmin.count(nic_rate) || l2_ack_interval != 1) {
-          std::cerr << "CC_MODE 12 (Pronoia) needs a KMIN_MAP entry for the NIC rate " << nic_rate
-                    << " and L2_ACK_INTERVAL 1 (one ACK per packet: its send time)" << std::endl;
-          exit(1);
-        }
-        rdmaHw->SetAttribute("PronoiaKmin", UintegerValue(rate2kmin[nic_rate] * 1000));
+      if (cc_mode == 12 && l2_ack_interval != 1) {
+        std::cerr << "CC_MODE 12 (Pronoia) needs L2_ACK_INTERVAL 1: one ACK per packet, for its send time" << std::endl;
+        exit(1);
       }
       rdmaHw->SetAttribute("RateDecreaseInterval",
                            DoubleValue(rate_decrease_interval));
