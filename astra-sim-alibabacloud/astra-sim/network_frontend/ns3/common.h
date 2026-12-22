@@ -93,8 +93,8 @@ uint32_t coll_pg = 3;
 // FIX-031: NIC_TOKEN_BUCKET 1 (default): QPs are paced by a token bucket holding one packet (the wait behind other
 // QPs' packets is made up); 0: the next packet may start one gap after the last one's actual start (HPCC simulator).
 uint32_t nic_token_bucket = 1;
-// Pronoia (CC_MODE 12). PRONOIA_TRACE 1 writes one line per rate update to pronoia_trace.txt, 2 also every flow start
-// and ACK to pronoia_acks.txt (simai/tests/ref_vs_trace.py). The law's constants (defaults in RdmaHw::PronoiaConfig):
+// Pronoia (CC_MODE 12). PRONOIA_TRACE 1 writes one line per rate update to pronoia_trace.txt, 2 also every flow start,
+// resume and ACK to pronoia_acks.txt (simai/tests/ref_vs_trace.py). The law's constants (defaults in RdmaHw::PronoiaConfig):
 // PRONOIA_W (W / RTT0), PRONOIA_A (a), PRONOIA_N_MIN (ACKs per batch), PRONOIA_D_FRAC (D / RTT_max)
 uint32_t pronoia_trace = 0;
 // RC1 control (user 2026-12-20): INIT_RATE_N n > 0 starts every new QP of DCQCN (CC_MODE 1) or HPCC (CC_MODE 3) at C / n
@@ -890,7 +890,7 @@ void SetConfig() {
   }
   if (pronoia_trace == 2) {
     RdmaHw::s_pn.acks = fopen("pronoia_acks.txt", "w");
-    fprintf(RdmaHw::s_pn.acks, "# S now node dip sport C T0 F0 win | A now node dip sport x rx seq\n");
+    fprintf(RdmaHw::s_pn.acks, "# S now node dip sport C T0 F0 win | P now node dip sport | A now node dip sport x rx seq\n");
   }
   if (nic_token_bucket > 1) {
     std::cerr << "NIC_TOKEN_BUCKET must be 0 or 1" << std::endl;
