@@ -95,7 +95,8 @@ uint32_t coll_pg = 3;
 uint32_t nic_token_bucket = 1;
 // Pronoia (CC_MODE 12). PRONOIA_TRACE 1 writes one line per rate update to pronoia_trace.txt, 2 also every flow start,
 // resume and ACK to pronoia_acks.txt (simai/tests/ref_vs_trace.py). The law's constants (defaults in RdmaHw::PronoiaConfig):
-// PRONOIA_W (W / RTT0), PRONOIA_N_MIN (ACKs per batch), PRONOIA_D_FRAC (D / RTT_max)
+// PRONOIA_W (W / RTT0), PRONOIA_N_MIN (ACKs per batch), PRONOIA_D_FRAC (D / RTT_max), PRONOIA_LOOPS (T / RTT);
+// ablation: PRONOIA_START (start window in BDP, 0 = the first batch), PRONOIA_P (exponent of the target, 0.5)
 uint32_t pronoia_trace = 0;
 // RC1 control (user 2026-12-20): INIT_RATE_N n > 0 starts every new QP of DCQCN (CC_MODE 1) or HPCC (CC_MODE 3) at C / n
 // instead of line rate, a static per-job start rate set by hand; 0 (default) = unchanged. Only the start rate changes.
@@ -819,6 +820,12 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> RdmaHw::s_pn.n_min;
       } else if (key.compare("PRONOIA_D_FRAC") == 0) {
         conf >> RdmaHw::s_pn.d;
+      } else if (key.compare("PRONOIA_LOOPS") == 0) {
+        conf >> RdmaHw::s_pn.loops;
+      } else if (key.compare("PRONOIA_START") == 0) {
+        conf >> RdmaHw::s_pn.start;
+      } else if (key.compare("PRONOIA_P") == 0) {
+        conf >> RdmaHw::s_pn.p;
       } else if (key.compare("INIT_RATE_N") == 0) {
         conf >> init_rate_n;
       } else if (key.compare("FW_SCHED") == 0) {
@@ -873,7 +880,7 @@ void SetConfig() {
     exit(-1);
   }
   if (cc_mode == 12)
-    std::cout << "Pronoia: W " << RdmaHw::s_pn.W << " x RTT0, " << RdmaHw::s_pn.n_min << " ACKs, D " << RdmaHw::s_pn.d << " x RTT_max" << std::endl;
+    std::cout << "Pronoia: W " << RdmaHw::s_pn.W << " x RTT0, " << RdmaHw::s_pn.n_min << " ACKs, D " << RdmaHw::s_pn.d << " x RTT_max, T " << RdmaHw::s_pn.loops << " loops, start " << RdmaHw::s_pn.start << " BDP (0: one batch), p " << RdmaHw::s_pn.p << std::endl;
   if (init_rate_n && cc_mode != 1 && cc_mode != 3) {
     std::cerr << "INIT_RATE_N needs CC_MODE 1 (DCQCN) or 3 (HPCC)" << std::endl;
     exit(-1);
