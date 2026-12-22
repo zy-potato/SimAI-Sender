@@ -886,7 +886,7 @@ void SetConfig() {
   CustomHeader::ackCarriesRxTime = cc_mode == 12;  // the receiver time for the one-way delay (4 B)
   if (pronoia_trace) {
     RdmaHw::s_pn.trace = fopen("pronoia_trace.txt", "w");
-    fprintf(RdmaHw::s_pn.trace, "now node dip sport n x1 y1 x2 y2 r rho q q_t u R_old R\n");
+    fprintf(RdmaHw::s_pn.trace, "now node dip sport n x y mu q T u R_old R\n");
   }
   if (pronoia_trace == 2) {
     RdmaHw::s_pn.acks = fopen("pronoia_acks.txt", "w");
