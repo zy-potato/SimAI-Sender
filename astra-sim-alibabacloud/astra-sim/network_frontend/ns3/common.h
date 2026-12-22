@@ -820,6 +820,8 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> RdmaHw::s_pn.N;
       } else if (key.compare("PRONOIA_D_FRAC") == 0) {
         conf >> RdmaHw::s_pn.d;
+      } else if (key.compare("PRONOIA_SPAN") == 0) {
+        conf >> RdmaHw::s_pn.span;
       } else if (key.compare("PRONOIA_LOOPS") == 0) {
         conf >> RdmaHw::s_pn.loops;
       } else if (key.compare("PRONOIA_ONCE") == 0) {
