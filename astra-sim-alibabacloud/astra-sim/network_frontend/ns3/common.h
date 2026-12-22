@@ -128,6 +128,7 @@ int nic_total_pause_time =
     0; 
 
 uint32_t ack_high_prio = 0;
+uint32_t switch_ack_prio = 0;  // diagnosis: 1 passes ACK_HIGH_PRIO to the switches too (it only reached the NICs)
 uint64_t link_down_time = 0;
 uint32_t link_down_A = 0, link_down_B = 0;
 
@@ -822,6 +823,10 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> RdmaHw::s_pn.d;
       } else if (key.compare("PRONOIA_LOOPS") == 0) {
         conf >> RdmaHw::s_pn.loops;
+      } else if (key.compare("PRONOIA_CONT") == 0) {
+        conf >> RdmaHw::s_pn.cont;
+      } else if (key.compare("SWITCH_ACK_PRIO") == 0) {
+        conf >> switch_ack_prio;
       } else if (key.compare("PRONOIA_WIN") == 0) {
         conf >> RdmaHw::s_pn.win;
       } else if (key.compare("PRONOIA_START") == 0) {
@@ -1303,6 +1308,8 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
       Ptr<SwitchNode> sw = DynamicCast<SwitchNode>(n.Get(i));
       sw->SetAttribute("CcMode", UintegerValue(cc_mode));
       sw->SetAttribute("MaxRtt", UintegerValue(maxRtt));
+      if (switch_ack_prio)
+        sw->SetAttribute("AckHighPrio", UintegerValue(ack_high_prio));
     }
   }
 
