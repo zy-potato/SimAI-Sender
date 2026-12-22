@@ -580,10 +580,6 @@ bool NcclFlowModel::ready(int channel_id, int flow_id) {
   snd_req.flowTag.channel_id = channel_id;
   snd_req.flowTag.comm = comm_id; // FIX-025
   snd_req.flowTag.flow_size = flow_model.flow_size;
-  if (pn_prior) {  // Pronoia (T5)
-    auto pr = pn_prior->find(std::make_pair(channel_id, flow_id));
-    snd_req.flowTag.prior_bytes = pr != pn_prior->end() ? pr->second : 0;
-  }
   snd_req.flowTag.current_flow_id = flow_id;
   snd_req.flowTag.chunk_id = flow_model.chunk_id;
   snd_req.flowTag.child_flow_id = -1;
@@ -720,10 +716,6 @@ bool NcclFlowModel::phy_ready(int channel_id,int flow_id) {
   snd_req.flowTag.channel_id = channel_id;
   snd_req.flowTag.comm = comm_id; // FIX-025
   snd_req.flowTag.flow_size = flow_model.flow_size;
-  if (pn_prior) {  // Pronoia (T5)
-    auto pr = pn_prior->find(std::make_pair(channel_id, flow_id));
-    snd_req.flowTag.prior_bytes = pr != pn_prior->end() ? pr->second : 0;
-  }
   snd_req.flowTag.current_flow_id = flow_id;
   snd_req.flowTag.chunk_id = flow_model.chunk_id;
   snd_req.flowTag.child_flow_id = -1;

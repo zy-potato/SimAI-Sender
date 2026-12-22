@@ -93,18 +93,10 @@ uint32_t coll_pg = 3;
 // FIX-031: NIC_TOKEN_BUCKET 1 (default): QPs are paced by a token bucket holding one packet (the wait behind other
 // QPs' packets is made up); 0: the next packet may start one gap after the last one's actual start (HPCC simulator).
 uint32_t nic_token_bucket = 1;
-// Pronoia diagnosis: PRONOIA_TRACE 1 writes one line per control batch to pronoia_trace.txt (no effect on the run);
-// 2 also every ACK, flow start and post to pronoia_acks.txt (simai/tests/ref_vs_trace.py)
+// Pronoia (CC_MODE 12). PRONOIA_TRACE 1 writes one line per rate update to pronoia_trace.txt, 2 also every flow start
+// and ACK to pronoia_acks.txt (simai/tests/ref_vs_trace.py). The law's constants (defaults in RdmaHw::PronoiaConfig):
+// PRONOIA_W (W / RTT0), PRONOIA_A (a), PRONOIA_N_MIN (ACKs per batch), PRONOIA_D_FRAC (D / RTT_max)
 uint32_t pronoia_trace = 0;
-// Pronoia: PRONOIA_COLL_PRIOR gives collective messages their prior B (the bytes of the step into the receiver NIC from
-// other servers): 0 none; 1 every message posted to an idle QP restarts at C S / B; 2 also the pace cap (M) per message
-uint32_t pronoia_coll_prior = 0;
-// Pronoia: PRONOIA_PRIOR 0 switches module one off (no prior: every flow and message starts at C, no pace cap;
-// PRONOIA_COLL_PRIOR then counts as 0); 1 (default)
-uint32_t pronoia_prior = 1;
-// Pronoia constants for the sensitivity study (defaults = the law): W / RTT0, a, ACKs per batch, D <= frac x RTT_max
-double pronoia_w = 0.5, pronoia_a = 0.001, pronoia_d_frac = 0.5;
-uint32_t pronoia_n_min = 3;
 // RC1 control (user 2026-12-20): INIT_RATE_N n > 0 starts every new QP of DCQCN (CC_MODE 1) or HPCC (CC_MODE 3) at C / n
 // instead of line rate, a static per-job start rate set by hand; 0 (default) = unchanged. Only the start rate changes.
 uint32_t init_rate_n = 0;
@@ -821,18 +813,14 @@ bool ReadConf(string network_topo,string network_conf) {
         conf >> nic_token_bucket;
       } else if (key.compare("PRONOIA_TRACE") == 0) {
         conf >> pronoia_trace;
-      } else if (key.compare("PRONOIA_COLL_PRIOR") == 0) {
-        conf >> pronoia_coll_prior;
-      } else if (key.compare("PRONOIA_PRIOR") == 0) {
-        conf >> pronoia_prior;
       } else if (key.compare("PRONOIA_W") == 0) {
-        conf >> pronoia_w;
+        conf >> RdmaHw::s_pn.W;
       } else if (key.compare("PRONOIA_A") == 0) {
-        conf >> pronoia_a;
+        conf >> RdmaHw::s_pn.a;
       } else if (key.compare("PRONOIA_N_MIN") == 0) {
-        conf >> pronoia_n_min;
+        conf >> RdmaHw::s_pn.n_min;
       } else if (key.compare("PRONOIA_D_FRAC") == 0) {
-        conf >> pronoia_d_frac;
+        conf >> RdmaHw::s_pn.d;
       } else if (key.compare("INIT_RATE_N") == 0) {
         conf >> init_rate_n;
       } else if (key.compare("FW_SCHED") == 0) {
@@ -882,23 +870,12 @@ void SetConfig() {
   BEgressQueue::s_strictPriority = priority_sched;
   if (priority_sched || coll_pg != 3)
     std::cout << "priorities: " << (priority_sched ? "strict" : "round robin") << ", collective pg " << coll_pg << std::endl;
-  if (pronoia_trace > 2 || pronoia_coll_prior > 2 || pronoia_prior > 1 ||
-      (cc_mode != 12 && (pronoia_trace || pronoia_coll_prior || !pronoia_prior))) {
-    std::cerr << "PRONOIA_TRACE 0-2, PRONOIA_COLL_PRIOR 0-2 and PRONOIA_PRIOR 0-1 need CC_MODE 12" << std::endl;
+  if (pronoia_trace > 2 || (pronoia_trace && cc_mode != 12)) {
+    std::cerr << "PRONOIA_TRACE 0-2 needs CC_MODE 12" << std::endl;
     exit(-1);
   }
-  if (!pronoia_prior)
-    pronoia_coll_prior = 0;
-  if (cc_mode == 12)  // the values in effect, for the logs
-    std::cout << "Pronoia: PRONOIA_PRIOR " << pronoia_prior << " PRONOIA_COLL_PRIOR " << pronoia_coll_prior << std::endl;
-  RdmaHw::s_pnColl = pronoia_coll_prior;
-  if (cc_mode != 12 && (pronoia_w != 0.5 || pronoia_a != 0.001 || pronoia_n_min != 3 || pronoia_d_frac != 0.5)) {
-    std::cerr << "PRONOIA_W, PRONOIA_A, PRONOIA_N_MIN and PRONOIA_D_FRAC need CC_MODE 12" << std::endl;
-    exit(-1);
-  }
-  RdmaHw::s_pnW = pronoia_w; RdmaHw::s_pnA = pronoia_a; RdmaHw::s_pnNMin = pronoia_n_min; RdmaHw::s_pnDFrac = pronoia_d_frac;
   if (cc_mode == 12)
-    std::cout << "Pronoia: W " << pronoia_w << " x RTT0, a " << pronoia_a << ", " << pronoia_n_min << " ACKs, D <= " << pronoia_d_frac << " x RTT_max" << std::endl;
+    std::cout << "Pronoia: W " << RdmaHw::s_pn.W << " x RTT0, " << RdmaHw::s_pn.n_min << " ACKs, a " << RdmaHw::s_pn.a << ", D " << RdmaHw::s_pn.d << " x RTT_max" << std::endl;
   if (init_rate_n && cc_mode != 1 && cc_mode != 3) {
     std::cerr << "INIT_RATE_N needs CC_MODE 1 (DCQCN) or 3 (HPCC)" << std::endl;
     exit(-1);
@@ -908,12 +885,12 @@ void SetConfig() {
     std::cout << "INIT_RATE_N " << init_rate_n << ": new QPs start at C / " << init_rate_n << std::endl;
   CustomHeader::ackCarriesRxTime = cc_mode == 12;  // the receiver time for the one-way delay (4 B)
   if (pronoia_trace) {
-    RdmaHw::s_pnTrace = fopen("pronoia_trace.txt", "w");
-    fprintf(RdmaHw::s_pnTrace, "now node dip sport n x1 y1 x2 y2 b0 d r rho u inc R_old R ai win\n");
+    RdmaHw::s_pn.trace = fopen("pronoia_trace.txt", "w");
+    fprintf(RdmaHw::s_pn.trace, "now node dip sport n x1 y1 x2 y2 r rho q q_t u R_old R\n");
   }
   if (pronoia_trace == 2) {
-    RdmaHw::s_pnAcks = fopen("pronoia_acks.txt", "w");
-    fprintf(RdmaHw::s_pnAcks, "# S now node dip sport R0 b0 C baseRtt t_dl fwdBase S B | P now node dip sport idle S B R b0 t_dl | A now node dip sport ts ecn acked rev unsent\n");
+    RdmaHw::s_pn.acks = fopen("pronoia_acks.txt", "w");
+    fprintf(RdmaHw::s_pn.acks, "# S now node dip sport C T0 F0 win | A now node dip sport x rx seq\n");
   }
   if (nic_token_bucket > 1) {
     std::cerr << "NIC_TOKEN_BUCKET must be 0 or 1" << std::endl;
@@ -1312,11 +1289,11 @@ void SetupNetwork(void (*qp_finish)(FILE *, Ptr<RdmaQueuePair>),void (*send_fini
       if (rtt > maxRtt)
         maxRtt = rtt;
       if (cc_mode == 12)  // Pronoia: forward base one-way delay of a data packet, propagation + serialization per hop
-        RdmaHw::s_pnFwdBase[std::make_pair(n.Get(i)->GetId(), n.Get(j)->GetId())] = delay + txDelay;
+        RdmaHw::s_pn.fwd_base[std::make_pair(n.Get(i)->GetId(), n.Get(j)->GetId())] = delay + txDelay;
     }
   }
   printf("maxRtt=%lu maxBdp=%lu\n", maxRtt, maxBdp);
-  RdmaHw::s_pnNetRtt = maxRtt;  // Pronoia: D <= RTT_max / 2
+  RdmaHw::s_pn.rtt_max = maxRtt;
 
   for (uint32_t i = 0; i < node_num; i++) {
     if (n.Get(i)->GetNodeType() == 1) { 

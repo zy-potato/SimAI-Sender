@@ -33,7 +33,6 @@ LICENSE file in the root directory of this source tree.
 #include <algorithm>
 #include <cmath>
 #include <numeric>
-#include <functional>  // Pronoia (T5)
 
 MockNccl::MockNcclGroup* GlobalGroup = nullptr;
 
@@ -1185,12 +1184,10 @@ CollectivePhase Sys::generate_collective_phase(
               }
               MockNccl::ncclInfo *nccl_info;
               std::shared_ptr<void> ptr_FlowModels;
-              std::shared_ptr<const std::map<std::pair<int, int>, uint64_t>> pn_prior;
               {
                 Sys::sysCriticalSection cs;
                 nccl_info = get_nccl_Info(comm_ps,data_size,collective_type);
                 ptr_FlowModels = generate_flow_model(comm_ps, data_size, collective_type); 
-                pn_prior = pronoia_prior(ptr_FlowModels, ngpus_per_node);  // Pronoia (T5)
                 cs.ExitSection();
               }
               
@@ -1244,7 +1241,6 @@ CollectivePhase Sys::generate_collective_phase(
                         nccl_info->algorithm,
                         nccl_info->protocol));
                 static_cast<NcclFlowModel*>(vn.algorithm)->comm_id = comm_ps; // FIX-025: the communicator of its connections
-                static_cast<NcclFlowModel*>(vn.algorithm)->pn_prior = pn_prior;  // Pronoia (T5)
                 return vn;
               } else if(nccl_info->algorithm == NCCL_ALGO_TREE) {
                 std::shared_ptr<MockNccl::FlowModels> TreeFlowModels;
@@ -1272,7 +1268,6 @@ CollectivePhase Sys::generate_collective_phase(
                         nccl_info->algorithm,
                         nccl_info->protocol));
                 static_cast<NcclFlowModel*>(vn.algorithm)->comm_id = comm_ps; // FIX-025: the communicator of its connections
-                static_cast<NcclFlowModel*>(vn.algorithm)->pn_prior = pn_prior;  // Pronoia (T5)
                 return vn;
 
               } else if(nccl_info->algorithm == NCCL_ALGO_NVLS) {
@@ -1326,7 +1321,6 @@ CollectivePhase Sys::generate_collective_phase(
                         nccl_info->algorithm,
                         nccl_info->protocol));
                 static_cast<NcclFlowModel*>(vn.algorithm)->comm_id = comm_ps; // FIX-025: the communicator of its connections
-                static_cast<NcclFlowModel*>(vn.algorithm)->pn_prior = pn_prior;  // Pronoia (T5)
                 return vn;
               } else if(nccl_info->algorithm == NCCL_ALGO_PAT) {
                 // PAT uses Ring-like topology (genPATFlowModels delegates to Ring)
@@ -1354,7 +1348,6 @@ CollectivePhase Sys::generate_collective_phase(
                         nccl_info->algorithm,
                         nccl_info->protocol));
                 static_cast<NcclFlowModel*>(vn.algorithm)->comm_id = comm_ps; // FIX-025: the communicator of its connections
-                static_cast<NcclFlowModel*>(vn.algorithm)->pn_prior = pn_prior;  // Pronoia (T5)
                 return vn;
               }
 
@@ -1445,58 +1438,6 @@ bool Sys::mock_nccl_comms_init(){
 
 struct MockNccl::ncclInfo* Sys::get_nccl_Info(ParallelStrategy comm_ps, uint64_t data_size, ComType collective_type) {
     return mock_nccl_comms[comm_ps]->get_algo_proto_info(data_size, collective_type );
-}
-
-// Pronoia (T5): the prior B of every message of a collective, as NCCL knows it before the collective starts. B is the
-// sum of the sizes of the flows of the same step that enter the same receiver NIC from other servers (the message
-// itself included); a step is (chunk, depth), depth = the longest chain of parent flows in its channel, so that the
-// rings of all channels advance together and an All-to-All (no parents, one chunk) is one step. NVLink flows (sender
-// and receiver in one server) neither count nor get a prior (B = 0). SimCCL keeps one flow-model set per collective
-// name, shared out by rank: the set of the rank asking is found among them, B is computed once over the union of all
-// ranks' sets, and every rank's set gets the same table. Called under sysCriticalSection; the table is never changed.
-std::shared_ptr<const std::map<std::pair<int, int>, uint64_t>> Sys::pronoia_prior(const std::shared_ptr<void>& fm, int gpus_per_node) {
-  typedef std::map<std::pair<int, int>, uint64_t> Prior;
-  static std::map<const void*, std::shared_ptr<const Prior>> known;  // a rank's flow-model set -> its collective's table
-  if (!fm || GlobalGroup == nullptr || gpus_per_node <= 0)
-    return nullptr;
-  auto k = known.find(fm.get());
-  if (k != known.end())
-    return k->second;
-  for (auto& coll : GlobalGroup->flow_models) {
-    bool mine = false;
-    for (auto& r : coll.second)
-      mine = mine || r.second.get() == fm.get();
-    if (!mine)
-      continue;
-    MockNccl::FlowModels all;  // the union of the ranks' sets (a flow is in its sender's and its receiver's)
-    for (auto& r : coll.second)
-      if (r.second)
-        all.insert(r.second->begin(), r.second->end());
-    std::map<std::pair<int, int>, int> depth;
-    std::function<int(const std::pair<int, int>&)> depth_of = [&](const std::pair<int, int>& f) -> int {
-      auto d = depth.find(f);
-      if (d != depth.end())
-        return d->second;
-      int x = 0;
-      for (int p : all[f].parent_flow_id)
-        if (all.count(std::make_pair(f.first, p)))
-          x = std::max(x, 1 + depth_of(std::make_pair(f.first, p)));
-      return depth[f] = x;
-    };
-    std::map<std::tuple<int, int, int>, uint64_t> wave;  // (receiver, chunk, depth) -> bytes from other servers
-    for (auto& f : all)
-      if (f.second.src / gpus_per_node != f.second.dest / gpus_per_node)
-        wave[std::make_tuple(f.second.dest, f.second.chunk_id, depth_of(f.first))] += f.second.flow_size;
-    auto table = std::make_shared<Prior>();
-    for (auto& f : all)
-      (*table)[f.first] = f.second.src / gpus_per_node == f.second.dest / gpus_per_node ? 0
-          : wave[std::make_tuple(f.second.dest, f.second.chunk_id, depth_of(f.first))];
-    for (auto& r : coll.second)
-      if (r.second)
-        known[r.second.get()] = table;
-    return table;
-  }
-  return nullptr;
 }
 
 std::shared_ptr<void> Sys::generate_flow_model(ParallelStrategy comm_ps, uint64_t data_size, ComType collective_type) {

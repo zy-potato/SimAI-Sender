@@ -65,8 +65,6 @@ class NcclFlowModel : public Algorithm {
   uint32_t len_channel;
   MockNccl::NcclQps* pQps;
   int comm_id = -1; // FIX-025: communicator (ParallelStrategy) of this collective, set by Sys
-  // Pronoia (T5): B of every flow of this collective, (channel, flow id) -> bytes; set by Sys, shared and read-only
-  std::shared_ptr<const std::map<std::pair<int, int>, uint64_t>> pn_prior;
   int m_algorithm;   // NCCL algorithm (RING/TREE/NVLS/PAT), carried to flowTag for send_lat bucketing
   int m_protocol;    // NCCL protocol (LL/LL128/Simple), carried to flowTag for send_lat bucketing
   std::condition_variable judge_exit_cv;
